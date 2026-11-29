@@ -42,22 +42,25 @@ export const INITIAL_ARCHIVE: ArchivedRound[] = [];
 export function calculateReadingDates(selectionDateStr: string = new Date().toISOString()) {
   const sel = new Date(selectionDateStr);
 
-  // Start date: next day at 00:00:00
+  // Start date: next day at 00:00:00 (local calendar date)
   const start = new Date(sel);
   start.setDate(start.getDate() + 1);
   start.setHours(0, 0, 0, 0);
 
-  // End date: start date + 13 days (total 14 days) at 23:59:59
+  // End date: start date + 13 days (total 14 days) at 23:59:59 (local calendar date)
   const end = new Date(start);
   end.setDate(end.getDate() + 13);
   end.setHours(23, 59, 59, 999);
 
+  const startYmd = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+  const endYmd = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
+
   return {
     selectionDate: sel.toISOString(),
-    startDate: start.toISOString(),
-    endDate: end.toISOString(),
-    formattedStartDate: `${start.getFullYear()}.${String(start.getMonth() + 1).padStart(2, '0')}.${String(start.getDate()).padStart(2, '0')}`,
-    formattedEndDate: `${end.getFullYear()}.${String(end.getMonth() + 1).padStart(2, '0')}.${String(end.getDate()).padStart(2, '0')}`,
+    startDate: `${startYmd}T00:00:00`,
+    endDate: `${endYmd}T23:59:59`,
+    formattedStartDate: startYmd.replace(/-/g, '.'),
+    formattedEndDate: endYmd.replace(/-/g, '.'),
   };
 }
 

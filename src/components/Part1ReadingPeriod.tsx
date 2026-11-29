@@ -7,6 +7,7 @@ interface Part1ReadingPeriodProps {
   currentMember: Member;
   members: Member[];
   onUpdateMyProgress: (progress: MemberReadingProgress) => void;
+  onUpdateReadingDates: (readingStartDate: string, readingEndDate: string) => void;
   onGoToReviews: () => void;
   onGoToCoffee: () => void;
 }
@@ -16,11 +17,13 @@ export const Part1ReadingPeriod: React.FC<Part1ReadingPeriodProps> = ({
   currentMember,
   members,
   onUpdateMyProgress,
+  onUpdateReadingDates,
   onGoToReviews,
   onGoToCoffee,
 }) => {
   const selectedBook = currentRound.selectedBook;
   const totalPages = selectedBook?.pageCount || 280;
+  const isAdmin = !!currentMember.isAdmin;
 
   const myProgress = currentRound.progresses[currentMember.id] || {
     memberId: currentMember.id,
@@ -40,17 +43,33 @@ export const Part1ReadingPeriod: React.FC<Part1ReadingPeriodProps> = ({
     setCompletionNotes(myProgress.completionNotes || '');
   }, [currentRound.roundNumber, currentMember.id, myProgress.currentPage, myProgress.completionNotes]);
 
-  // Calculate Dates & D-Day
+  const toInputDate = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  // Calculate Dates & D-Day dynamically from readingStartDate / readingEndDate
   const startDate = currentRound.readingStartDate ? new Date(currentRound.readingStartDate) : new Date();
-  const endDate = currentRound.readingEndDate ? new Date(currentRound.readingEndDate) : new Date(startDate.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const endDate = currentRound.readingEndDate
+    ? new Date(currentRound.readingEndDate)
+    : new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + 13);
+
+  const startDay = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+  const endDay = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
   const now = new Date();
+  const todayDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-  const totalDurationMs = endDate.getTime() - startDate.getTime();
-  const elapsedMs = Math.max(0, now.getTime() - startDate.getTime());
-  const dayProgressPct = Math.min(100, Math.round((elapsedMs / totalDurationMs) * 100));
-
-  const diffTime = endDate.getTime() - now.getTime();
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  const msPerDay = 1000 * 60 * 60 * 24;
+  const totalDays = Math.max(1, Math.round((endDay.getTime() - startDay.getTime()) / msPerDay) + 1);
+  const diffDays = Math.round((endDay.getTime() - todayDay.getTime()) / msPerDay);
+  const elapsedDaysRaw = Math.round((todayDay.getTime() - startDay.getTime()) / msPerDay) + 1;
+  const currentDayNum = Math.max(0, Math.min(totalDays, elapsedDaysRaw));
+  const dayProgressPct =
+    todayDay.getTime() < startDay.getTime()
+      ? 0
+      : Math.min(100, Math.max(0, Math.round((currentDayNum / totalDays) * 100)));
 
   let dDayText = '';
   if (diffDays > 0) {
@@ -60,6 +79,38 @@ export const Part1ReadingPeriod: React.FC<Part1ReadingPeriodProps> = ({
   } else {
     dDayText = `기간 종료 (${Math.abs(diffDays)}일 지남)`;
   }
+
+  // Admin Date Edit State
+  const [isEditingDates, setIsEditingDates] = useState(false);
+  const [editStart, setEditStart] = useState(() => toInputDate(startDate));
+  const [editEnd, setEditEnd] = useState(() => toInputDate(endDate));
+  const [dateError, setDateError] = useState('');
+
+  useEffect(() => {
+    setEditStart(toInputDate(startDate));
+    setEditEnd(toInputDate(endDate));
+    setDateError('');
+  }, [currentRound.readingStartDate, currentRound.readingEndDate]);
+
+  const handleApplyTwoWeeks = () => {
+    if (!editStart) return;
+    const [y, m, d] = editStart.split('-').map(Number);
+    const nextEnd = new Date(y, m - 1, d + 13);
+    setEditEnd(toInputDate(nextEnd));
+    setDateError('');
+  };
+
+  const handleSaveDates = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editStart || !editEnd) return;
+    if (editEnd < editStart) {
+      setDateError('종료일은 시작일과 같거나 이후 날짜여야 합니다.');
+      return;
+    }
+    setDateError('');
+    onUpdateReadingDates(`${editStart}T00:00:00`, `${editEnd}T23:59:59`);
+    setIsEditingDates(false);
+  };
 
   // Calculate Group Statistics across ALL members (including those added mid-round)
   const progressesList: MemberReadingProgress[] = members.map((m) => {
@@ -173,7 +224,9 @@ export const Part1ReadingPeriod: React.FC<Part1ReadingPeriodProps> = ({
             <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-orange-600 font-bold mb-1">
               <span>📖 Part 1. 북치고</span>
               <span aria-hidden="true">·</span>
-              <span>2주 독서 현황 (선정일 다음날부터 14일)</span>
+              <span>
+                {totalDays === 14 ? '2주 독서 현황 (기본 14일)' : `독서 현황 (${totalDays}일간)`}
+              </span>
             </div>
             <h2 className="text-lg sm:text-2xl font-black text-stone-900 flex flex-wrap items-center gap-1.5 sm:gap-2 leading-snug">
               『{selectedBook.title}』
@@ -187,28 +240,128 @@ export const Part1ReadingPeriod: React.FC<Part1ReadingPeriodProps> = ({
           </div>
 
           {/* D-Day Badge & Target Dates (Responsive flex on mobile) */}
-          <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-4 bg-white px-3.5 sm:px-5 py-2.5 sm:py-3.5 rounded-2xl border border-orange-200 shadow-xs">
-            <div className="text-left sm:text-right">
-              <span className="text-[10px] sm:text-[11px] text-stone-500 block font-bold">
-                독서 마감
-              </span>
-              <div className="text-xl sm:text-2xl font-black text-orange-600 font-mono tabular-nums leading-tight">
-                {dDayText}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-4 bg-white px-3.5 sm:px-5 py-2.5 sm:py-3.5 rounded-2xl border border-orange-200 shadow-xs">
+              <div className="text-left sm:text-right">
+                <span className="text-[10px] sm:text-[11px] text-stone-500 block font-bold">
+                  독서 마감
+                </span>
+                <div className="text-xl sm:text-2xl font-black text-orange-600 font-mono tabular-nums leading-tight">
+                  {dDayText}
+                </div>
               </div>
-            </div>
-            <div className="h-8 sm:h-10 w-px bg-orange-100" />
-            <div className="text-[11px] sm:text-xs space-y-0.5 text-stone-600">
-              <div>시작: <span className="font-bold text-stone-900 font-mono">{formatDateDisplay(startDate)}</span></div>
-              <div>종료: <span className="font-bold text-stone-900 font-mono">{formatDateDisplay(endDate)}</span></div>
+              <div className="h-8 sm:h-10 w-px bg-orange-100" />
+              <div className="text-[11px] sm:text-xs space-y-0.5 text-stone-600">
+                <div>시작: <span className="font-bold text-stone-900 font-mono">{formatDateDisplay(startDate)}</span></div>
+                <div>종료: <span className="font-bold text-stone-900 font-mono">{formatDateDisplay(endDate)}</span></div>
+              </div>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditStart(toInputDate(startDate));
+                    setEditEnd(toInputDate(endDate));
+                    setDateError('');
+                    setIsEditingDates((prev) => !prev);
+                  }}
+                  className="ml-1 px-2.5 py-1.5 text-[11px] font-bold bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded-xl transition-colors cursor-pointer shrink-0"
+                  title="관리자 권한으로 독서 기간 수정"
+                >
+                  {isEditingDates ? '닫기' : '📅 기간 수정'}
+                </button>
+              )}
             </div>
           </div>
         </div>
 
-        {/* 14-Day Timeline Bar */}
+        {/* Admin Inline Date Editor */}
+        {isAdmin && isEditingDates && (
+          <form
+            onSubmit={handleSaveDates}
+            className="mt-4 bg-white rounded-2xl border border-orange-200 p-4 space-y-3 shadow-xs animate-in fade-in duration-150"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-stone-900">
+                👑 관리자 독서 기간 설정
+              </span>
+              <button
+                type="button"
+                onClick={handleApplyTwoWeeks}
+                className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 cursor-pointer"
+              >
+                기본 2주(14일)로 자동 설정
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-stone-600 mb-1">
+                  시작일
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={editStart}
+                  onChange={(e) => {
+                    setEditStart(e.target.value);
+                    setDateError('');
+                  }}
+                  className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl bg-white focus:outline-none focus:ring-1 focus:ring-orange-500 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-stone-600 mb-1">
+                  종료일 (마감일)
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={editEnd}
+                  onChange={(e) => {
+                    setEditEnd(e.target.value);
+                    setDateError('');
+                  }}
+                  className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl bg-white focus:outline-none focus:ring-1 focus:ring-orange-500 font-mono"
+                />
+              </div>
+            </div>
+
+            {dateError && (
+              <p className="text-xs font-bold text-rose-600">{dateError}</p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsEditingDates(false)}
+                className="px-3.5 py-1.5 text-xs font-semibold text-stone-600 hover:text-stone-900 rounded-lg cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 text-xs font-bold bg-orange-500 hover:bg-orange-600 text-white rounded-xl shadow-xs cursor-pointer"
+              >
+                기간 저장
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Dynamic Reading Period Timeline Bar */}
         <div className="mt-5 sm:mt-6 pt-1">
           <div className="flex items-center justify-between text-[11px] sm:text-xs text-stone-600 mb-2">
             <span>독서 기간 진행률: <strong className="text-orange-700 font-mono tabular-nums">{dayProgressPct}%</strong> 경과</span>
-            <span>총 14일 중 <strong>{Math.min(14, Math.max(1, Math.ceil(elapsedMs / (1000 * 60 * 60 * 24))))}</strong>일차</span>
+            <span>
+              {todayDay.getTime() < startDay.getTime()
+                ? `총 ${totalDays}일 · 시작 전`
+                : `총 ${totalDays}일 중 `}
+              {todayDay.getTime() >= startDay.getTime() && (
+                <>
+                  <strong>{currentDayNum}</strong>일차
+                </>
+              )}
+            </span>
           </div>
 
           <div className="w-full h-3 bg-orange-100/70 rounded-full overflow-hidden p-0.5 border border-orange-200">
@@ -218,30 +371,39 @@ export const Part1ReadingPeriod: React.FC<Part1ReadingPeriodProps> = ({
             />
           </div>
 
-          {/* 14 Days Visual Dots (Responsive 7 columns on mobile, 14 on tablet/desktop) */}
-          <div className="grid grid-cols-7 sm:grid-cols-[repeat(14,minmax(0,1fr))] gap-1 mt-2.5 sm:mt-3">
-            {Array.from({ length: 14 }).map((_, idx) => {
-              const dayNum = idx + 1;
-              const isPassed = dayNum <= Math.ceil(elapsedMs / (1000 * 60 * 60 * 24));
-              const isToday = dayNum === Math.ceil(elapsedMs / (1000 * 60 * 60 * 24));
+          {/* Visual Day Dots (up to 31 days) */}
+          {totalDays <= 31 && (
+            <div
+              className="grid grid-cols-7 gap-1 mt-2.5 sm:mt-3"
+              style={
+                totalDays <= 14
+                  ? undefined
+                  : undefined
+              }
+            >
+              {Array.from({ length: totalDays }).map((_, idx) => {
+                const dayNum = idx + 1;
+                const isPassed = todayDay.getTime() >= startDay.getTime() && dayNum <= currentDayNum;
+                const isToday = todayDay.getTime() >= startDay.getTime() && dayNum === currentDayNum;
 
-              return (
-                <div
-                  key={dayNum}
-                  className={`text-center py-1 sm:py-1.5 rounded-lg text-[9px] sm:text-[10px] font-mono transition-colors ${
-                    isToday
-                      ? 'bg-orange-500 text-white font-black shadow-xs ring-2 ring-orange-300'
-                      : isPassed
-                      ? 'bg-orange-100 text-orange-900 font-semibold'
-                      : 'bg-white text-stone-400 border border-stone-200/60'
-                  }`}
-                  title={`${dayNum}일차`}
-                >
-                  {dayNum}d
-                </div>
-              );
-            })}
-          </div>
+                return (
+                  <div
+                    key={dayNum}
+                    className={`text-center py-1 sm:py-1.5 rounded-lg text-[9px] sm:text-[10px] font-mono transition-colors ${
+                      isToday
+                        ? 'bg-orange-500 text-white font-black shadow-xs ring-2 ring-orange-300'
+                        : isPassed
+                        ? 'bg-orange-100 text-orange-900 font-semibold'
+                        : 'bg-white text-stone-400 border border-stone-200/60'
+                    }`}
+                    title={`${dayNum}일차`}
+                  >
+                    {dayNum}d
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

@@ -8,6 +8,24 @@ interface HeroBannerProps {
 export const HeroBanner: React.FC<HeroBannerProps> = ({ currentRound }) => {
   const selectedBook = currentRound.selectedBook;
 
+  const toYmd = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso.split('T')[0];
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const getPeriodDaysCount = () => {
+    if (!currentRound.readingStartDate || !currentRound.readingEndDate) return 14;
+    const s = new Date(currentRound.readingStartDate);
+    const e = new Date(currentRound.readingEndDate);
+    const sDay = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+    const eDay = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+    return Math.max(1, Math.round((eDay.getTime() - sDay.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+  };
+
+  const periodDays = getPeriodDaysCount();
+
   return (
     <div className="bg-gradient-to-br from-orange-50 via-white to-amber-50 rounded-2xl border border-orange-200/90 p-4 sm:p-6 shadow-xs">
       <div className="max-w-4xl mx-auto space-y-3.5 sm:space-y-4">
@@ -20,7 +38,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ currentRound }) => {
               {currentRound.status === 'selection'
                 ? '책선정 단계'
                 : currentRound.status === 'reading'
-                ? '2주 독서 중'
+                ? periodDays === 14
+                  ? '2주 독서 중'
+                  : `${periodDays}일 독서 중`
                 : '모임후기 작성'}
             </span>
           </div>
@@ -64,7 +84,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ currentRound }) => {
           {selectedBook && (
             <div className="flex items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-orange-100 shrink-0">
               <span className="text-[11px] sm:text-xs text-stone-500 font-mono bg-stone-50 sm:bg-transparent px-2 py-1 sm:p-0 rounded-md">
-                기간: {currentRound.readingStartDate?.split('T')[0]} ~ {currentRound.readingEndDate?.split('T')[0]}
+                기간: {toYmd(currentRound.readingStartDate)} ~ {toYmd(currentRound.readingEndDate)}
               </span>
             </div>
           )}

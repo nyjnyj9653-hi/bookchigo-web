@@ -6,6 +6,7 @@ interface Part1BookSelectionProps {
   currentMember: Member;
   onOpenRoulette: () => void;
   onUpdateCandidate: (candidate: BookCandidate) => void;
+  onUpdateReadingDates: (readingStartDate: string, readingEndDate: string) => void;
   onGoToReading: () => void;
 }
 
@@ -14,9 +15,31 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
   currentMember,
   onOpenRoulette,
   onUpdateCandidate,
+  onUpdateReadingDates,
   onGoToReading,
 }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isEditingDates, setIsEditingDates] = useState(false);
+  const [editStart, setEditStart] = useState('');
+  const [editEnd, setEditEnd] = useState('');
+  const [dateError, setDateError] = useState('');
+
+  const toYmd = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso.split('T')[0];
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const getPeriodDaysCount = () => {
+    if (!currentRound.readingStartDate || !currentRound.readingEndDate) return 14;
+    const s = new Date(currentRound.readingStartDate);
+    const e = new Date(currentRound.readingEndDate);
+    const sDay = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+    const eDay = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+    return Math.max(1, Math.round((eDay.getTime() - sDay.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+  };
+  const periodDays = getPeriodDaysCount();
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [publisher, setPublisher] = useState('');
@@ -194,9 +217,25 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
                 "{currentRound.selectedBook.reason}"
               </div>
 
-              <div className="flex flex-wrap items-center justify-between text-xs text-stone-600 pt-1">
-                <div>
-                  📅 독서 기간: <strong>{currentRound.readingStartDate?.split('T')[0]}</strong> ~ <strong>{currentRound.readingEndDate?.split('T')[0]}</strong> (2주간)
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    📅 독서 기간: <strong>{toYmd(currentRound.readingStartDate)}</strong> ~ <strong>{toYmd(currentRound.readingEndDate)}</strong> ({periodDays === 14 ? '2주간' : `${periodDays}일간`})
+                  </span>
+                  {currentMember.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditStart(toYmd(currentRound.readingStartDate));
+                        setEditEnd(toYmd(currentRound.readingEndDate));
+                        setDateError('');
+                        setIsEditingDates((prev) => !prev);
+                      }}
+                      className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 cursor-pointer"
+                    >
+                      {isEditingDates ? '닫기' : '기간 수정'}
+                    </button>
+                  )}
                 </div>
                 <button
                   onClick={onOpenRoulette}
@@ -205,6 +244,80 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
                   다른 책으로 다시 룰렛 돌리기
                 </button>
               </div>
+
+              {currentMember.isAdmin && isEditingDates && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!editStart || !editEnd) return;
+                    if (editEnd < editStart) {
+                      setDateError('종료일은 시작일과 같거나 이후여야 합니다.');
+                      return;
+                    }
+                    setDateError('');
+                    onUpdateReadingDates(`${editStart}T00:00:00`, `${editEnd}T23:59:59`);
+                    setIsEditingDates(false);
+                  }}
+                  className="mt-2 p-3.5 bg-orange-50/70 border border-orange-200 rounded-xl space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-stone-800">👑 관리자 독서 기간 수정</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!editStart) return;
+                        const [y, m, d] = editStart.split('-').map(Number);
+                        const nextEnd = new Date(y, m - 1, d + 13);
+                        setEditEnd(
+                          `${nextEnd.getFullYear()}-${String(nextEnd.getMonth() + 1).padStart(2, '0')}-${String(nextEnd.getDate()).padStart(2, '0')}`
+                        );
+                        setDateError('');
+                      }}
+                      className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-white text-orange-700 border border-orange-200 hover:bg-orange-100 cursor-pointer"
+                    >
+                      기본 2주(14일) 적용
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="date"
+                      required
+                      value={editStart}
+                      onChange={(e) => {
+                        setEditStart(e.target.value);
+                        setDateError('');
+                      }}
+                      className="px-2.5 py-1.5 text-xs border border-stone-300 rounded-lg bg-white font-mono"
+                    />
+                    <input
+                      type="date"
+                      required
+                      value={editEnd}
+                      onChange={(e) => {
+                        setEditEnd(e.target.value);
+                        setDateError('');
+                      }}
+                      className="px-2.5 py-1.5 text-xs border border-stone-300 rounded-lg bg-white font-mono"
+                    />
+                  </div>
+                  {dateError && <p className="text-[11px] font-bold text-rose-600">{dateError}</p>}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingDates(false)}
+                      className="px-3 py-1 text-[11px] text-stone-600 hover:text-stone-900 cursor-pointer"
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-3.5 py-1 text-[11px] font-bold bg-orange-500 hover:bg-orange-600 text-white rounded-lg cursor-pointer"
+                    >
+                      저장
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>

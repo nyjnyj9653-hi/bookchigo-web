@@ -10,9 +10,12 @@ import {
   getFirestore,
   doc,
   getDocFromServer,
-  getDoc,
+  getDocsFromServer,
   setDoc,
+  updateDoc,
   deleteDoc,
+  deleteField,
+  runTransaction,
   collection,
   onSnapshot,
   query,
@@ -20,7 +23,15 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Member, CurrentRound, ArchivedRound } from '../types';
+import {
+  Member,
+  CurrentRound,
+  ArchivedRound,
+  BookCandidate,
+  MemberReadingProgress,
+  BookReview,
+  MeetingComment,
+} from '../types';
 
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
@@ -150,7 +161,7 @@ export function subscribeToMembers(
   );
 }
 
-// Deeply remove undefined properties so Firestore setDoc never fails on optional fields
+// Deeply remove undefined properties so Firestore setDoc/updateDoc never fails on optional fields
 function stripUndefined<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map((item) => stripUndefined(item)) as unknown as T;
@@ -232,6 +243,7 @@ export function subscribeToArchive(
 
 // Mutators
 
+// Full-document write: ONLY use when deliberately starting/resetting a round or confirming a newly selected book
 export async function saveCurrentRoundToFirestore(round: CurrentRound): Promise<void> {
   const path = 'rounds/current';
   try {
@@ -242,6 +254,141 @@ export async function saveCurrentRoundToFirestore(round: CurrentRound): Promise<
     await setDoc(doc(db, 'rounds', 'current'), cleanRound);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// Targeted field-level update: NEVER overwrites unrelated fields on rounds/current
+export async function updateCurrentRoundFieldsInFirestore(
+  fields: Record<string, unknown>
+): Promise<void> {
+  const path = 'rounds/current';
+  try {
+    const cleanFields = stripUndefined({
+      ...fields,
+      updatedAt: new Date().toISOString(),
+    });
+    await updateDoc(doc(db, 'rounds', 'current'), cleanFields);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateMemberProgressInFirestore(
+  memberId: string,
+  progress: MemberReadingProgress
+): Promise<void> {
+  const path = `rounds/current.progresses.${memberId}`;
+  try {
+    await updateDoc(doc(db, 'rounds', 'current'), {
+      [`progresses.${memberId}`]: stripUndefined(progress),
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function upsertCandidateInFirestore(candidate: BookCandidate): Promise<void> {
+  const path = 'rounds/current';
+  const docRef = doc(db, 'rounds', 'current');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) return;
+      const data = normalizeCurrentRound(snap.data() as Record<string, unknown>);
+      const exists = data.candidates.some((c) => c.memberId === candidate.memberId);
+      const nextCandidates = exists
+        ? data.candidates.map((c) => (c.memberId === candidate.memberId ? candidate : c))
+        : [...data.candidates, candidate];
+      tx.update(docRef, {
+        candidates: stripUndefined(nextCandidates),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function upsertReviewInFirestore(review: BookReview): Promise<void> {
+  const path = 'rounds/current';
+  const docRef = doc(db, 'rounds', 'current');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) return;
+      const data = normalizeCurrentRound(snap.data() as Record<string, unknown>);
+      const existingIndex = data.reviews.findIndex((r) => r.memberId === review.memberId);
+      const nextReviews =
+        existingIndex >= 0
+          ? data.reviews.map((r, idx) => (idx === existingIndex ? review : r))
+          : [review, ...data.reviews];
+      tx.update(docRef, {
+        reviews: stripUndefined(nextReviews),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function addCommentInFirestore(comment: MeetingComment): Promise<void> {
+  const path = 'rounds/current';
+  const docRef = doc(db, 'rounds', 'current');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) return;
+      const data = normalizeCurrentRound(snap.data() as Record<string, unknown>);
+      tx.update(docRef, {
+        comments: stripUndefined([comment, ...data.comments]),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function likeCommentInFirestore(commentId: string): Promise<void> {
+  const path = 'rounds/current';
+  const docRef = doc(db, 'rounds', 'current');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) return;
+      const data = normalizeCurrentRound(snap.data() as Record<string, unknown>);
+      const nextComments = data.comments.map((cm) =>
+        cm.id === commentId ? { ...cm, likes: (cm.likes || 0) + 1 } : cm
+      );
+      tx.update(docRef, {
+        comments: stripUndefined(nextComments),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeMemberFromCurrentRoundInFirestore(memberId: string): Promise<void> {
+  const path = 'rounds/current';
+  const docRef = doc(db, 'rounds', 'current');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) return;
+      const data = normalizeCurrentRound(snap.data() as Record<string, unknown>);
+      const nextCandidates = data.candidates.filter((c) => c.memberId !== memberId);
+      tx.update(docRef, {
+        [`progresses.${memberId}`]: deleteField(),
+        candidates: stripUndefined(nextCandidates),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -294,24 +441,24 @@ export async function deleteArchiveFromFirestore(roundNumber: number): Promise<v
   }
 }
 
-// Initialize default data if Firestore collections are empty
+// Initialize default data ONLY if the server genuinely has no existing documents
 export async function initializeFirestoreIfEmpty(
   initialMembers: Member[],
   initialRound: CurrentRound
 ): Promise<void> {
   try {
-    const roundSnap = await getDoc(doc(db, 'rounds', 'current'));
+    const roundSnap = await getDocFromServer(doc(db, 'rounds', 'current'));
     if (!roundSnap.exists()) {
       await setDoc(doc(db, 'rounds', 'current'), stripUndefined(initialRound));
     }
 
-    for (const mem of initialMembers) {
-      const memDoc = await getDoc(doc(db, 'members', mem.id));
-      if (!memDoc.exists()) {
+    const membersSnap = await getDocsFromServer(collection(db, 'members'));
+    if (membersSnap.empty) {
+      for (const mem of initialMembers) {
         await setDoc(doc(db, 'members', mem.id), stripUndefined(mem));
       }
     }
   } catch (e) {
-    console.warn('Initial seeding check skipped or permission waiting:', e);
+    console.warn('Initial seeding check skipped (offline or server unreachable):', e);
   }
 }

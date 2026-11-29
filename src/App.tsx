@@ -18,7 +18,6 @@ import {
   getCurrentUserId,
   setCurrentUserId,
   calculateReadingDates,
-  resetAllDataToDefault,
 } from './utils/storage';
 import {
   testFirestoreConnection,
@@ -26,6 +25,13 @@ import {
   subscribeToCurrentRound,
   subscribeToArchive,
   saveCurrentRoundToFirestore,
+  updateCurrentRoundFieldsInFirestore,
+  updateMemberProgressInFirestore,
+  upsertCandidateInFirestore,
+  upsertReviewInFirestore,
+  addCommentInFirestore,
+  likeCommentInFirestore,
+  removeMemberFromCurrentRoundInFirestore,
   saveMemberToFirestore,
   deleteMemberFromFirestore,
   saveArchiveToFirestore,
@@ -49,6 +55,12 @@ export default function App() {
   const [currentRound, setCurrentRound] = useState<CurrentRound>(getStoredCurrentRound);
   const [archive, setArchive] = useState<ArchivedRound[]>(getStoredArchive);
 
+  // Remote Firestore Load Readiness Flags (prevents local initial state from overwriting cloud data)
+  const [isMembersLoaded, setIsMembersLoaded] = useState<boolean>(false);
+  const [isRoundLoaded, setIsRoundLoaded] = useState<boolean>(false);
+  const [isArchiveLoaded, setIsArchiveLoaded] = useState<boolean>(false);
+  const isFirestoreReady = isMembersLoaded && isRoundLoaded && isArchiveLoaded;
+
   // Real-Time Sync State
   const [isLiveConnected, setIsLiveConnected] = useState<boolean>(true);
 
@@ -69,7 +81,7 @@ export default function App() {
 
   // 2. Real-Time Subscriptions to Firestore Collections
   useEffect(() => {
-    // Seed initial structure if empty
+    // Seed initial structure ONLY if server genuinely has empty collections
     initializeFirestoreIfEmpty(getStoredMembers(), getStoredCurrentRound());
 
     // Members Subscription
@@ -77,6 +89,7 @@ export default function App() {
       if (remoteMembers && remoteMembers.length > 0) {
         setMembers(remoteMembers);
       }
+      setIsMembersLoaded(true);
     });
 
     // Current Round Subscription
@@ -84,27 +97,13 @@ export default function App() {
       if (remoteRound) {
         setCurrentRound(remoteRound);
       }
+      setIsRoundLoaded(true);
     });
 
     // Past Archive Subscription
     const unsubArchive = subscribeToArchive((remoteArchive) => {
       setArchive(remoteArchive);
-      if (remoteArchive && remoteArchive.length > 0) {
-        const highestArchived = remoteArchive.reduce((max, r) => Math.max(max, r.roundNumber), 0);
-        setCurrentRound((prev) => {
-          if (prev && prev.roundNumber <= highestArchived) {
-            const bumped: CurrentRound = {
-              ...prev,
-              roundNumber: highestArchived + 1,
-            };
-            saveCurrentRoundToFirestore(bumped).catch((err) =>
-              console.error('Failed to bump round number from archive:', err)
-            );
-            return bumped;
-          }
-          return prev;
-        });
-      }
+      setIsArchiveLoaded(true);
     });
 
     return () => {
@@ -114,62 +113,89 @@ export default function App() {
     };
   }, []);
 
-  // Sync state to local storage fallback
+  // Sync state to local storage cache ONLY after remote data has loaded
   useEffect(() => {
-    saveMembers(members);
-  }, [members]);
-
-  useEffect(() => {
-    saveCurrentRound(currentRound);
-  }, [currentRound]);
+    if (isMembersLoaded) {
+      saveMembers(members);
+    }
+  }, [members, isMembersLoaded]);
 
   useEffect(() => {
-    saveArchive(archive);
-  }, [archive]);
+    if (isRoundLoaded) {
+      saveCurrentRound(currentRound);
+    }
+  }, [currentRound, isRoundLoaded]);
 
-  // Auto-reconcile members with currentRound.progresses
-  // Ensures that members added mid-round immediately have reading progress records
   useEffect(() => {
-    if (members.length === 0) return;
+    if (isArchiveLoaded) {
+      saveArchive(archive);
+    }
+  }, [archive, isArchiveLoaded]);
 
-    setCurrentRound((prev) => {
-      const totalPages = prev.selectedBook?.pageCount || 280;
-      let hasDiff = false;
-      const mergedProgresses: Record<string, MemberReadingProgress> = { ...prev.progresses };
+  // Auto-reconcile ONLY AFTER all Firestore streams are loaded, using targeted updateDoc patches
+  useEffect(() => {
+    if (!isFirestoreReady || members.length === 0) return;
 
-      members.forEach((m) => {
-        if (!mergedProgresses[m.id]) {
-          mergedProgresses[m.id] = {
-            memberId: m.id,
-            memberName: m.name,
-            state: 'not_started',
-            currentPage: 0,
-            totalPage: totalPages,
-            percentage: 0,
-            updatedAt: prev.selectedAt || new Date().toISOString(),
-          };
-          hasDiff = true;
-        } else if (mergedProgresses[m.id].memberName !== m.name) {
-          mergedProgresses[m.id] = {
-            ...mergedProgresses[m.id],
-            memberName: m.name,
-          };
-          hasDiff = true;
-        }
-      });
+    const patch: Record<string, unknown> = {};
+    const totalPages = currentRound.selectedBook?.pageCount || 280;
+    const mergedProgresses: Record<string, MemberReadingProgress> = { ...currentRound.progresses };
+    let nextRoundNumber = currentRound.roundNumber;
+    let hasDiff = false;
 
-      if (!hasDiff) return prev;
+    if (archive.length > 0) {
+      const highestArchived = archive.reduce((max, r) => Math.max(max, r.roundNumber), 0);
+      if (currentRound.roundNumber <= highestArchived) {
+        nextRoundNumber = highestArchived + 1;
+        patch.roundNumber = nextRoundNumber;
+        hasDiff = true;
+      }
+    }
 
-      const repairedRound: CurrentRound = {
-        ...prev,
-        progresses: mergedProgresses,
-      };
-      saveCurrentRoundToFirestore(repairedRound).catch((err) =>
-        console.error('Failed to auto-sync progresses with members:', err)
-      );
-      return repairedRound;
+    members.forEach((m) => {
+      if (!mergedProgresses[m.id]) {
+        const newProg: MemberReadingProgress = {
+          memberId: m.id,
+          memberName: m.name,
+          state: 'not_started',
+          currentPage: 0,
+          totalPage: totalPages,
+          percentage: 0,
+          updatedAt: currentRound.selectedAt || new Date().toISOString(),
+        };
+        mergedProgresses[m.id] = newProg;
+        patch[`progresses.${m.id}`] = newProg;
+        hasDiff = true;
+      } else if (mergedProgresses[m.id].memberName !== m.name) {
+        const updatedProg: MemberReadingProgress = {
+          ...mergedProgresses[m.id],
+          memberName: m.name,
+        };
+        mergedProgresses[m.id] = updatedProg;
+        patch[`progresses.${m.id}`] = updatedProg;
+        hasDiff = true;
+      }
     });
-  }, [members, currentRound.selectedBook?.id, currentRound.status]);
+
+    if (!hasDiff) return;
+
+    setCurrentRound((prev) => ({
+      ...prev,
+      roundNumber: nextRoundNumber,
+      progresses: mergedProgresses,
+    }));
+    updateCurrentRoundFieldsInFirestore(patch).catch((err) =>
+      console.error('Failed to auto-sync targeted round fields:', err)
+    );
+  }, [
+    isFirestoreReady,
+    members,
+    archive,
+    currentRound.roundNumber,
+    currentRound.selectedBook?.id,
+    currentRound.status,
+    currentRound.progresses,
+    currentRound.selectedAt,
+  ]);
 
   const handleSelectMember = (id: string) => {
     setCurrentMemberIdState(id);
@@ -193,6 +219,8 @@ export default function App() {
     localUpdate: () => void,
     remoteSync: () => Promise<void>
   ) => {
+    if (!isFirestoreReady) return;
+
     // 1. Optimistic local update for instant snappy UI
     localUpdate();
 
@@ -246,107 +274,114 @@ export default function App() {
     );
   };
 
-  // 2. Candidate Update / Nomination
+  // 2. Candidate Update / Nomination (Transactional)
   const handleUpdateCandidate = (candidate: BookCandidate) => {
     const exists = currentRound.candidates.some((c) => c.memberId === candidate.memberId);
-    let updatedCandidates: BookCandidate[];
-
-    if (exists) {
-      updatedCandidates = currentRound.candidates.map((c) =>
-        c.memberId === candidate.memberId ? candidate : c
-      );
-    } else {
-      updatedCandidates = [...currentRound.candidates, candidate];
-    }
-
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      candidates: updatedCandidates,
-    };
+    const updatedCandidates = exists
+      ? currentRound.candidates.map((c) => (c.memberId === candidate.memberId ? candidate : c))
+      : [...currentRound.candidates, candidate];
 
     executeWithSync(
-      () => setCurrentRound(updatedRound),
-      () => saveCurrentRoundToFirestore(updatedRound)
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          candidates: updatedCandidates,
+        })),
+      () => upsertCandidateInFirestore(candidate)
     );
   };
 
-  // 3. Update Current Member's Reading Progress
+  // 3. Update Current Member's Reading Progress (Targeted field update)
   const handleUpdateMyProgress = (prog: MemberReadingProgress) => {
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      progresses: {
-        ...currentRound.progresses,
-        [prog.memberId]: prog,
-      },
-    };
-
     executeWithSync(
-      () => setCurrentRound(updatedRound),
-      () => saveCurrentRoundToFirestore(updatedRound)
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          progresses: {
+            ...prev.progresses,
+            [prog.memberId]: prog,
+          },
+        })),
+      () => updateMemberProgressInFirestore(prog.memberId, prog)
     );
   };
 
-  // 4. Add or Update Review
+  // 4. Add or Update Review (Transactional)
   const handleAddReview = (review: BookReview) => {
     const existingIndex = currentRound.reviews.findIndex((r) => r.memberId === review.memberId);
-    let updatedReviews: BookReview[];
-
-    if (existingIndex >= 0) {
-      updatedReviews = [...currentRound.reviews];
-      updatedReviews[existingIndex] = review;
-    } else {
-      updatedReviews = [review, ...currentRound.reviews];
-    }
-
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      reviews: updatedReviews,
-    };
+    const updatedReviews =
+      existingIndex >= 0
+        ? currentRound.reviews.map((r, idx) => (idx === existingIndex ? review : r))
+        : [review, ...currentRound.reviews];
 
     executeWithSync(
-      () => setCurrentRound(updatedRound),
-      () => saveCurrentRoundToFirestore(updatedRound)
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          reviews: updatedReviews,
+        })),
+      () => upsertReviewInFirestore(review)
     );
   };
 
-  // 5. Add Comment
+  // 5. Add Comment (Transactional)
   const handleAddComment = (comment: MeetingComment) => {
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      comments: [comment, ...currentRound.comments],
-    };
-
     executeWithSync(
-      () => setCurrentRound(updatedRound),
-      () => saveCurrentRoundToFirestore(updatedRound)
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          comments: [comment, ...prev.comments],
+        })),
+      () => addCommentInFirestore(comment)
     );
   };
 
   const handleLikeComment = (commentId: string) => {
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      comments: currentRound.comments.map((cm) =>
-        cm.id === commentId ? { ...cm, likes: cm.likes + 1 } : cm
-      ),
-    };
-
     executeWithSync(
-      () => setCurrentRound(updatedRound),
-      () => saveCurrentRoundToFirestore(updatedRound)
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          comments: prev.comments.map((cm) =>
+            cm.id === commentId ? { ...cm, likes: cm.likes + 1 } : cm
+          ),
+        })),
+      () => likeCommentInFirestore(commentId)
     );
   };
 
-  // 6. Set Coffee Winners
+  // 6. Set Coffee Winners (Targeted update)
   const handleSetCoffeeWinners = (winners: string[]) => {
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      coffeePenaltyWinners: winners,
-      coffeePenaltyDetermined: winners.length > 0,
-    };
-
+    const determined = winners.length > 0;
     executeWithSync(
-      () => setCurrentRound(updatedRound),
-      () => saveCurrentRoundToFirestore(updatedRound)
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          coffeePenaltyWinners: winners,
+          coffeePenaltyDetermined: determined,
+        })),
+      () =>
+        updateCurrentRoundFieldsInFirestore({
+          coffeePenaltyWinners: winners,
+          coffeePenaltyDetermined: determined,
+        })
+    );
+  };
+
+  // 6-1. Update Reading Period Dates (Admin Only, Targeted update)
+  const handleUpdateReadingDates = (readingStartDate: string, readingEndDate: string) => {
+    if (!isUserAdmin) return;
+    executeWithSync(
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          readingStartDate,
+          readingEndDate,
+        })),
+      () =>
+        updateCurrentRoundFieldsInFirestore({
+          readingStartDate,
+          readingEndDate,
+        })
     );
   };
 
@@ -421,33 +456,31 @@ export default function App() {
   // 8. Member Management (Add, Update, Delete)
   const handleAddMember = (newMem: Member) => {
     const totalPages = currentRound.selectedBook?.pageCount || 280;
-    const updatedProgresses: Record<string, MemberReadingProgress> = {
-      ...currentRound.progresses,
-      [newMem.id]: {
-        memberId: newMem.id,
-        memberName: newMem.name,
-        state: 'not_started',
-        currentPage: 0,
-        totalPage: totalPages,
-        percentage: 0,
-        updatedAt: currentRound.selectedAt || new Date().toISOString(),
-      },
-    };
-
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      progresses: updatedProgresses,
+    const newProgress: MemberReadingProgress = {
+      memberId: newMem.id,
+      memberName: newMem.name,
+      state: 'not_started',
+      currentPage: 0,
+      totalPage: totalPages,
+      percentage: 0,
+      updatedAt: currentRound.selectedAt || new Date().toISOString(),
     };
 
     executeWithSync(
       () => {
-        setMembers([...members, newMem]);
-        setCurrentRound(updatedRound);
+        setMembers((prev) => [...prev, newMem]);
+        setCurrentRound((prev) => ({
+          ...prev,
+          progresses: {
+            ...prev.progresses,
+            [newMem.id]: newProgress,
+          },
+        }));
         handleSelectMember(newMem.id);
       },
       async () => {
         await saveMemberToFirestore(newMem);
-        await saveCurrentRoundToFirestore(updatedRound);
+        await updateMemberProgressInFirestore(newMem.id, newProgress);
       }
     );
   };
@@ -456,82 +489,94 @@ export default function App() {
     const prevMember = members.find((m) => m.id === updated.id);
     const oldName = prevMember?.name;
 
+    const patch: Record<string, unknown> = {};
     let roundChanged = false;
+
     const nextProgresses = { ...currentRound.progresses };
     if (nextProgresses[updated.id] && nextProgresses[updated.id].memberName !== updated.name) {
-      nextProgresses[updated.id] = {
+      const updatedProg = {
         ...nextProgresses[updated.id],
         memberName: updated.name,
       };
+      nextProgresses[updated.id] = updatedProg;
+      patch[`progresses.${updated.id}`] = updatedProg;
       roundChanged = true;
     }
 
+    let candidatesChanged = false;
     const nextCandidates = currentRound.candidates.map((c) => {
       if (c.memberId === updated.id && c.memberName !== updated.name) {
+        candidatesChanged = true;
         roundChanged = true;
         return { ...c, memberName: updated.name };
       }
       return c;
     });
+    if (candidatesChanged) patch.candidates = nextCandidates;
 
     let nextSelectedBook = currentRound.selectedBook;
     if (nextSelectedBook && nextSelectedBook.memberId === updated.id && nextSelectedBook.memberName !== updated.name) {
       nextSelectedBook = { ...nextSelectedBook, memberName: updated.name };
+      patch.selectedBook = nextSelectedBook;
       roundChanged = true;
     }
 
     let nextSelectedByMemberName = currentRound.selectedByMemberName;
     if (currentRound.selectedByMemberId === updated.id && nextSelectedByMemberName !== updated.name) {
       nextSelectedByMemberName = updated.name;
+      patch.selectedByMemberName = nextSelectedByMemberName;
       roundChanged = true;
     }
 
+    let reviewsChanged = false;
     const nextReviews = currentRound.reviews.map((r) => {
       if (r.memberId === updated.id && r.memberName !== updated.name) {
+        reviewsChanged = true;
         roundChanged = true;
         return { ...r, memberName: updated.name };
       }
       return r;
     });
+    if (reviewsChanged) patch.reviews = nextReviews;
 
+    let commentsChanged = false;
     const nextComments = currentRound.comments.map((cm) => {
       if (cm.memberId === updated.id && cm.memberName !== updated.name) {
+        commentsChanged = true;
         roundChanged = true;
         return { ...cm, memberName: updated.name };
       }
       return cm;
     });
+    if (commentsChanged) patch.comments = nextComments;
 
     let nextCoffeeWinners = currentRound.coffeePenaltyWinners;
     if (oldName && oldName !== updated.name && Array.isArray(nextCoffeeWinners) && nextCoffeeWinners.includes(oldName)) {
       nextCoffeeWinners = nextCoffeeWinners.map((w) => (w === oldName ? updated.name : w));
+      patch.coffeePenaltyWinners = nextCoffeeWinners;
       roundChanged = true;
     }
-
-    const updatedRound: CurrentRound = roundChanged
-      ? {
-          ...currentRound,
-          progresses: nextProgresses,
-          candidates: nextCandidates,
-          selectedBook: nextSelectedBook,
-          selectedByMemberName: nextSelectedByMemberName,
-          reviews: nextReviews,
-          comments: nextComments,
-          coffeePenaltyWinners: nextCoffeeWinners,
-        }
-      : currentRound;
 
     await executeWithSync(
       () => {
         setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
         if (roundChanged) {
-          setCurrentRound(updatedRound);
+          setCurrentRound((prev) => ({
+            ...prev,
+            progresses: nextProgresses,
+            candidates: nextCandidates,
+            selectedBook: nextSelectedBook,
+            selectedByMemberName: nextSelectedByMemberName,
+            reviews: nextReviews,
+            comments: nextComments,
+            coffeePenaltyWinners: nextCoffeeWinners,
+          }));
         }
       },
       async () => {
         await saveMemberToFirestore(updated);
         if (roundChanged) {
-          await saveCurrentRoundToFirestore(updatedRound);
+          await updateCurrentRoundFieldsInFirestore(patch);
         }
       }
     );
@@ -542,23 +587,21 @@ export default function App() {
     const updatedProgresses = { ...currentRound.progresses };
     delete updatedProgresses[memberId];
 
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      progresses: updatedProgresses,
-      candidates: currentRound.candidates.filter((c) => c.memberId !== memberId),
-    };
-
     executeWithSync(
       () => {
         setMembers(remaining);
-        setCurrentRound(updatedRound);
+        setCurrentRound((prev) => ({
+          ...prev,
+          progresses: updatedProgresses,
+          candidates: prev.candidates.filter((c) => c.memberId !== memberId),
+        }));
         if (currentMemberId === memberId && remaining.length > 0) {
           handleSelectMember(remaining[0].id);
         }
       },
       async () => {
         await deleteMemberFromFirestore(memberId);
-        await saveCurrentRoundToFirestore(updatedRound);
+        await removeMemberFromCurrentRoundInFirestore(memberId);
       }
     );
   };
@@ -566,13 +609,13 @@ export default function App() {
   // 9. Direct Round Number Control (Admin)
   const handleSetCurrentRoundNumber = (newRoundNumber: number) => {
     if (newRoundNumber <= 0 || newRoundNumber === currentRound.roundNumber) return;
-    const updatedRound: CurrentRound = {
-      ...currentRound,
-      roundNumber: newRoundNumber,
-    };
     executeWithSync(
-      () => setCurrentRound(updatedRound),
-      () => saveCurrentRoundToFirestore(updatedRound)
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          roundNumber: newRoundNumber,
+        })),
+      () => updateCurrentRoundFieldsInFirestore({ roundNumber: newRoundNumber })
     );
   };
 
@@ -588,25 +631,23 @@ export default function App() {
 
     // Auto-advance current round number if added archive round is >= current round
     const highestArchived = updated.reduce((max, r) => Math.max(max, r.roundNumber), 0);
-    let updatedRound = currentRound;
-    if (currentRound.roundNumber <= highestArchived) {
-      updatedRound = {
-        ...currentRound,
-        roundNumber: highestArchived + 1,
-      };
-    }
+    const shouldBumpRound = currentRound.roundNumber <= highestArchived;
+    const bumpedRoundNumber = highestArchived + 1;
 
     executeWithSync(
       () => {
         setArchive(updated);
-        if (updatedRound !== currentRound) {
-          setCurrentRound(updatedRound);
+        if (shouldBumpRound) {
+          setCurrentRound((prev) => ({
+            ...prev,
+            roundNumber: bumpedRoundNumber,
+          }));
         }
       },
       async () => {
         await saveArchiveToFirestore(round);
-        if (updatedRound !== currentRound) {
-          await saveCurrentRoundToFirestore(updatedRound);
+        if (shouldBumpRound) {
+          await updateCurrentRoundFieldsInFirestore({ roundNumber: bumpedRoundNumber });
         }
       }
     );
@@ -626,13 +667,6 @@ export default function App() {
     );
   };
 
-  const handleResetData = () => {
-    if (window.confirm('모든 데이터를 초기 기본 상태로 복원하시겠습니까?')) {
-      resetAllDataToDefault();
-      window.location.reload();
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-stone-900 flex flex-col font-sans">
       {/* Header with Title and Menu button (목록 표시) & Real-time Indicator */}
@@ -649,66 +683,77 @@ export default function App() {
 
       {/* Main Viewport Container */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-8 space-y-5 sm:space-y-8 pb-24 md:pb-8">
-        {/* Hero Section: 북치고 장구치고 with Selected Book Spotlight */}
-        <HeroBanner currentRound={currentRound} />
+        {!isFirestoreReady ? (
+          <div className="bg-white rounded-3xl border border-orange-100 shadow-sm p-10 flex flex-col items-center justify-center text-center gap-3">
+            <div className="w-8 h-8 rounded-full border-3 border-orange-200 border-t-orange-600 animate-spin" />
+            <p className="text-sm font-bold text-stone-700">실시간 모임 데이터를 불러오는 중...</p>
+          </div>
+        ) : (
+          <>
+            {/* Hero Section: 북치고 장구치고 with Selected Book Spotlight */}
+            <HeroBanner currentRound={currentRound} />
 
-        {/* Tab Content: 책선정 / 독서현황 / 한줄평 / 모임후기 / 지난모임 */}
-        {currentTab === 'selection' && (
-          <Part1BookSelection
-            currentRound={currentRound}
-            currentMember={currentMember}
-            onOpenRoulette={() => setIsRouletteOpen(true)}
-            onUpdateCandidate={handleUpdateCandidate}
-            onGoToReading={() => setCurrentTab('reading')}
-          />
-        )}
+            {/* Tab Content: 책선정 / 독서현황 / 한줄평 / 모임후기 / 지난모임 */}
+            {currentTab === 'selection' && (
+              <Part1BookSelection
+                currentRound={currentRound}
+                currentMember={currentMember}
+                onOpenRoulette={() => setIsRouletteOpen(true)}
+                onUpdateCandidate={handleUpdateCandidate}
+                onUpdateReadingDates={handleUpdateReadingDates}
+                onGoToReading={() => setCurrentTab('reading')}
+              />
+            )}
 
-        {currentTab === 'reading' && (
-          <Part1ReadingPeriod
-            key={`reading_${currentRound.roundNumber}_${currentRound.selectedBook?.id || 'none'}_${currentMember.id}`}
-            currentRound={currentRound}
-            currentMember={currentMember}
-            members={members}
-            onUpdateMyProgress={handleUpdateMyProgress}
-            onGoToReviews={() => setCurrentTab('reviews')}
-            onGoToCoffee={() => setCurrentTab('wrapup')}
-          />
-        )}
+            {currentTab === 'reading' && (
+              <Part1ReadingPeriod
+                key={`reading_${currentRound.roundNumber}_${currentRound.selectedBook?.id || 'none'}_${currentMember.id}`}
+                currentRound={currentRound}
+                currentMember={currentMember}
+                members={members}
+                onUpdateMyProgress={handleUpdateMyProgress}
+                onUpdateReadingDates={handleUpdateReadingDates}
+                onGoToReviews={() => setCurrentTab('reviews')}
+                onGoToCoffee={() => setCurrentTab('wrapup')}
+              />
+            )}
 
-        {currentTab === 'reviews' && (
-          <Part2Reviews
-            key={`reviews_${currentRound.roundNumber}_${currentRound.selectedBook?.id || 'none'}_${currentMember.id}`}
-            currentRound={currentRound}
-            currentMember={currentMember}
-            onAddReview={handleAddReview}
-            onGoToWrapup={() => setCurrentTab('wrapup')}
-          />
-        )}
+            {currentTab === 'reviews' && (
+              <Part2Reviews
+                key={`reviews_${currentRound.roundNumber}_${currentRound.selectedBook?.id || 'none'}_${currentMember.id}`}
+                currentRound={currentRound}
+                currentMember={currentMember}
+                onAddReview={handleAddReview}
+                onGoToWrapup={() => setCurrentTab('wrapup')}
+              />
+            )}
 
-        {currentTab === 'wrapup' && (
-          <Part2MeetingWrapup
-            currentRound={currentRound}
-            currentMember={currentMember}
-            allMembers={members}
-            onAddComment={handleAddComment}
-            onLikeComment={handleLikeComment}
-            onSetCoffeeWinners={handleSetCoffeeWinners}
-            onStartNextRound={() => setIsNewRoundModalOpen(true)}
-            onGoToReading={() => setCurrentTab('reading')}
-          />
-        )}
+            {currentTab === 'wrapup' && (
+              <Part2MeetingWrapup
+                currentRound={currentRound}
+                currentMember={currentMember}
+                allMembers={members}
+                onAddComment={handleAddComment}
+                onLikeComment={handleLikeComment}
+                onSetCoffeeWinners={handleSetCoffeeWinners}
+                onStartNextRound={() => setIsNewRoundModalOpen(true)}
+                onGoToReading={() => setCurrentTab('reading')}
+              />
+            )}
 
-        {currentTab === 'archive' && (
-          <PastRoundsArchive
-            archive={archive}
-            isAdmin={isUserAdmin}
-            currentRoundNumber={currentRound.roundNumber}
-            onSetCurrentRoundNumber={handleSetCurrentRoundNumber}
-            onAddArchivedRound={handleAddArchivedRound}
-            onUpdateArchivedRound={handleUpdateArchivedRound}
-            onDeleteArchivedRound={handleDeleteArchivedRound}
-            onGoToCurrentRound={() => setCurrentTab('reading')}
-          />
+            {currentTab === 'archive' && (
+              <PastRoundsArchive
+                archive={archive}
+                isAdmin={isUserAdmin}
+                currentRoundNumber={currentRound.roundNumber}
+                onSetCurrentRoundNumber={handleSetCurrentRoundNumber}
+                onAddArchivedRound={handleAddArchivedRound}
+                onUpdateArchivedRound={handleUpdateArchivedRound}
+                onDeleteArchivedRound={handleDeleteArchivedRound}
+                onGoToCurrentRound={() => setCurrentTab('reading')}
+              />
+            )}
+          </>
         )}
       </main>
 
@@ -719,12 +764,6 @@ export default function App() {
             <span className="font-extrabold text-orange-600">북치고 장구치고</span>
             <span aria-hidden="true">·</span>
             <span>우리들의 독서 모임</span>
-            {isLiveConnected && (
-              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 font-bold ml-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <span>실시간 연동 활성</span>
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-4">
@@ -733,14 +772,6 @@ export default function App() {
               className="hover:text-orange-600 transition-colors cursor-pointer"
             >
               모임 멤버 ({members.length}명)
-            </button>
-            <span aria-hidden="true">·</span>
-            <button
-              onClick={handleResetData}
-              className="text-stone-400 hover:text-orange-600 transition-colors cursor-pointer"
-              title="데이터를 최초 상태로 초기화"
-            >
-              데이터 초기화
             </button>
           </div>
         </div>
