@@ -75,19 +75,22 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Right Section: Real-time Indicator, Member Selector, and Menu Button */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Real-time Cloud Sync Badge */}
-            {isLive ? (
-              <span className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="hidden sm:inline">실시간 연동</span>
-                <span className="sm:hidden text-[10px]">연동됨</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold bg-stone-100 text-stone-500 border border-stone-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
-                <span>오프라인</span>
-              </span>
-            )}
+            {/* Real-time Cloud Sync Status Dot */}
+            <span
+              title={isLive ? '실시간 연동 중' : '오프라인 상태'}
+              aria-label={isLive ? '실시간 연동 중' : '오프라인 상태'}
+              className={`inline-flex items-center justify-center w-6 h-6 rounded-full border ${
+                isLive
+                  ? 'bg-emerald-50 border-emerald-200'
+                  : 'bg-stone-100 border-stone-200'
+              }`}
+            >
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  isLive ? 'bg-emerald-500 animate-pulse' : 'bg-stone-400'
+                }`}
+              />
+            </span>
 
             {/* Current Member Dropdown */}
             <div className="flex items-center gap-1 bg-orange-50/80 border border-orange-200/80 rounded-xl px-2 sm:px-2.5 py-1 sm:py-1.5 text-xs">

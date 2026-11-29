@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { CurrentRound, Member } from '../types';
 
 interface NewRoundModalProps {
@@ -24,6 +24,16 @@ export const NewRoundModal: React.FC<NewRoundModalProps> = ({
   const [keptMemberIds, setKeptMemberIds] = useState<string[]>(
     nonWinnerCandidates.map((c) => c.memberId)
   );
+
+  useEffect(() => {
+    if (isOpen) {
+      setKeptMemberIds(
+        currentRound.candidates
+          .filter((c) => c.memberId !== winnerMemberId)
+          .map((c) => c.memberId)
+      );
+    }
+  }, [isOpen, currentRound.roundNumber, winnerMemberId, currentRound.candidates]);
 
   if (!isOpen) return null;
 

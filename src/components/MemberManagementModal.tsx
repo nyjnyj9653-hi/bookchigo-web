@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Member } from '../types';
 
 interface MemberManagementModalProps {
@@ -6,7 +6,7 @@ interface MemberManagementModalProps {
   onClose: () => void;
   members: Member[];
   onAddMember: (member: Member) => void;
-  onUpdateMember: (member: Member) => void;
+  onUpdateMember: (member: Member) => Promise<void> | void;
   onDeleteMember: (memberId: string) => void;
   onSelectMember: (id: string) => void;
   currentMemberId: string;
@@ -33,6 +33,14 @@ export const MemberManagementModal: React.FC<MemberManagementModalProps> = ({
   const [editBio, setEditBio] = useState('');
   const [editColor, setEditColor] = useState('#EA580C');
   const [editIsAdmin, setEditIsAdmin] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setEditingMemberId(null);
+      setStatusMessage(null);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -64,25 +72,29 @@ export const MemberManagementModal: React.FC<MemberManagementModalProps> = ({
     setEditBio(m.bio || '');
     setEditColor(m.avatarColor);
     setEditIsAdmin(!!m.isAdmin);
+    setStatusMessage(null);
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingMemberId || !editName.trim()) return;
 
     const target = members.find((m) => m.id === editingMemberId);
     if (!target) return;
 
+    const trimmedBio = editBio.trim();
     const updated: Member = {
       ...target,
-      name: editName.trim(),
-      bio: editBio.trim() || undefined,
+      name: editName.trim().slice(0, 50),
+      ...(trimmedBio ? { bio: trimmedBio } : { bio: undefined }),
       avatarColor: editColor,
       isAdmin: editIsAdmin,
     };
 
-    onUpdateMember(updated);
+    await onUpdateMember(updated);
     setEditingMemberId(null);
+    setStatusMessage(`'${updated.name}' 님의 정보가 저장되었습니다.`);
+    setTimeout(() => setStatusMessage(null), 3000);
   };
 
   const handleDelete = (memberId: string, memberName: string) => {
@@ -95,13 +107,17 @@ export const MemberManagementModal: React.FC<MemberManagementModalProps> = ({
     }
   };
 
-  const toggleAdmin = (m: Member, e: React.MouseEvent) => {
+  const toggleAdmin = async (m: Member, e: React.MouseEvent) => {
     e.stopPropagation();
     const updated: Member = {
       ...m,
       isAdmin: !m.isAdmin,
     };
-    onUpdateMember(updated);
+    await onUpdateMember(updated);
+    setStatusMessage(
+      `'${updated.name}' 님의 관리자 권한이 ${updated.isAdmin ? '부여' : '해제'}되었습니다.`
+    );
+    setTimeout(() => setStatusMessage(null), 3000);
   };
 
   return (
@@ -128,6 +144,13 @@ export const MemberManagementModal: React.FC<MemberManagementModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          {statusMessage && (
+            <div className="px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in duration-150">
+              <span>✅</span>
+              <span>{statusMessage}</span>
+            </div>
+          )}
+
           {/* Members List */}
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -139,7 +162,7 @@ export const MemberManagementModal: React.FC<MemberManagementModalProps> = ({
               </span>
             </div>
 
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+            <div className="space-y-2">
               {members.map((m) => {
                 const isSelected = m.id === currentMemberId;
                 const isEditingThis = editingMemberId === m.id;
@@ -149,38 +172,40 @@ export const MemberManagementModal: React.FC<MemberManagementModalProps> = ({
                     <form
                       key={m.id}
                       onSubmit={handleSaveEdit}
-                      className="p-3 rounded-xl border border-orange-300 bg-orange-50/40 space-y-2.5"
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-3.5 rounded-xl border-2 border-orange-300 bg-orange-50/50 space-y-3"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-orange-900">멤버 정보 수정</span>
                         <button
                           type="button"
                           onClick={() => setEditingMemberId(null)}
-                          className="text-xs text-stone-400 hover:text-stone-700"
+                          className="text-xs text-stone-500 hover:text-stone-800 font-semibold cursor-pointer"
                         >
                           취소
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
                           type="text"
                           required
+                          maxLength={50}
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
-                          placeholder="이름"
-                          className="px-2.5 py-1.5 text-xs bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500"
+                          placeholder="이름 *"
+                          className="px-2.5 py-2 text-xs bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500"
                         />
                         <input
                           type="text"
                           value={editBio}
                           onChange={(e) => setEditBio(e.target.value)}
                           placeholder="한줄 소개"
-                          className="px-2.5 py-1.5 text-xs bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500"
+                          className="px-2.5 py-2 text-xs bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500"
                         />
                       </div>
 
-                      <div className="flex items-center justify-between pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-700 cursor-pointer">
                           <input
                             type="checkbox"
@@ -197,7 +222,7 @@ export const MemberManagementModal: React.FC<MemberManagementModalProps> = ({
                               key={c}
                               type="button"
                               onClick={() => setEditColor(c)}
-                              className={`w-4 h-4 rounded-full border transition-transform ${
+                              className={`w-5 h-5 rounded-full border transition-transform cursor-pointer ${
                                 editColor === c ? 'scale-125 border-stone-800' : 'border-transparent'
                               }`}
                               style={{ backgroundColor: c }}
@@ -206,10 +231,17 @@ export const MemberManagementModal: React.FC<MemberManagementModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex justify-end gap-1.5 pt-1">
+                      <div className="flex justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditingMemberId(null)}
+                          className="px-3 py-1.5 text-xs text-stone-600 hover:text-stone-900 rounded-lg cursor-pointer"
+                        >
+                          취소
+                        </button>
                         <button
                           type="submit"
-                          className="px-3 py-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-lg"
+                          className="px-4 py-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-lg shadow-2xs cursor-pointer"
                         >
                           수정 저장
                         </button>

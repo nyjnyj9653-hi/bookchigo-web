@@ -135,6 +135,11 @@ export function subscribeToMembers(
           isAdmin: !!data.isAdmin,
         });
       });
+      list.sort((a, b) => {
+        if (a.isAdmin && !b.isAdmin) return -1;
+        if (!a.isAdmin && b.isAdmin) return 1;
+        return a.id.localeCompare(b.id);
+      });
       callback(list);
     },
     (error) => {
@@ -143,6 +148,40 @@ export function subscribeToMembers(
       handleFirestoreError(error, OperationType.LIST, 'members');
     }
   );
+}
+
+// Deeply remove undefined properties so Firestore setDoc never fails on optional fields
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (val !== undefined) {
+        result[key] = stripUndefined(val);
+      }
+    }
+    return result as T;
+  }
+  return value;
+}
+
+function normalizeCurrentRound(data: Record<string, unknown>): CurrentRound {
+  return {
+    ...(data as unknown as CurrentRound),
+    candidates: Array.isArray(data.candidates) ? data.candidates : [],
+    progresses:
+      data.progresses && typeof data.progresses === 'object'
+        ? (data.progresses as CurrentRound['progresses'])
+        : {},
+    reviews: Array.isArray(data.reviews) ? data.reviews : [],
+    comments: Array.isArray(data.comments) ? data.comments : [],
+    coffeePenaltyWinners: Array.isArray(data.coffeePenaltyWinners)
+      ? data.coffeePenaltyWinners
+      : [],
+    coffeePenaltyDetermined: Boolean(data.coffeePenaltyDetermined),
+  };
 }
 
 // 2. Current Round Subscription
@@ -155,7 +194,7 @@ export function subscribeToCurrentRound(
     docRef,
     (snapshot) => {
       if (snapshot.exists()) {
-        callback(snapshot.data() as CurrentRound);
+        callback(normalizeCurrentRound(snapshot.data() as Record<string, unknown>));
       } else {
         callback(null);
       }
@@ -196,10 +235,11 @@ export function subscribeToArchive(
 export async function saveCurrentRoundToFirestore(round: CurrentRound): Promise<void> {
   const path = 'rounds/current';
   try {
-    await setDoc(doc(db, 'rounds', 'current'), {
+    const cleanRound = stripUndefined({
       ...round,
       updatedAt: new Date().toISOString(),
     });
+    await setDoc(doc(db, 'rounds', 'current'), cleanRound);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -210,14 +250,14 @@ export async function saveMemberToFirestore(member: Member): Promise<void> {
   try {
     await setDoc(
       doc(db, 'members', member.id),
-      {
+      stripUndefined({
         id: member.id,
         name: member.name,
         avatarColor: member.avatarColor,
         bio: member.bio || '',
         isAdmin: !!member.isAdmin,
         updatedAt: new Date().toISOString(),
-      },
+      }),
       { merge: true }
     );
   } catch (error) {
@@ -237,7 +277,9 @@ export async function deleteMemberFromFirestore(memberId: string): Promise<void>
 export async function saveArchiveToFirestore(round: ArchivedRound): Promise<void> {
   const path = `archive/round_${round.roundNumber}`;
   try {
-    await setDoc(doc(db, 'archive', `round_${round.roundNumber}`), round, { merge: true });
+    await setDoc(doc(db, 'archive', `round_${round.roundNumber}`), stripUndefined(round), {
+      merge: true,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -260,13 +302,13 @@ export async function initializeFirestoreIfEmpty(
   try {
     const roundSnap = await getDoc(doc(db, 'rounds', 'current'));
     if (!roundSnap.exists()) {
-      await setDoc(doc(db, 'rounds', 'current'), initialRound);
+      await setDoc(doc(db, 'rounds', 'current'), stripUndefined(initialRound));
     }
 
     for (const mem of initialMembers) {
       const memDoc = await getDoc(doc(db, 'members', mem.id));
       if (!memDoc.exists()) {
-        await setDoc(doc(db, 'members', mem.id), mem);
+        await setDoc(doc(db, 'members', mem.id), stripUndefined(mem));
       }
     }
   } catch (e) {

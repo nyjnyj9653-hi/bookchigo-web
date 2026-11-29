@@ -87,7 +87,7 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* Shortened Guide & Super Enlarge Roulette Selection Button */}
-      <div className="bg-orange-50/70 border border-orange-200/90 rounded-2xl p-4 sm:p-6 sm:p-7 shadow-xs">
+      <div className="bg-orange-50/70 border border-orange-200/90 rounded-2xl p-4 sm:p-6 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
           <div className="space-y-1 sm:space-y-1.5">
             <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold text-orange-600">
@@ -96,29 +96,44 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
               <span>도서 선정</span>
             </div>
             <h2 className="text-lg sm:text-2xl font-black text-stone-900">
-              이번 회차 도서 결정!
+              {currentRound.selectedBook ? '이번 회차 도서 선정 완료!' : '이번 회차 도서 결정!'}
             </h2>
             <p className="text-[11px] sm:text-xs text-stone-600 leading-relaxed max-w-lg">
-              선정된 사람은 다음번에 새 책을 추천하고, 미선정자는 기존 책을 유지하거나 바꿀 수 있습니다.
+              {currentRound.selectedBook
+                ? '이미 이번 회차 도서가 확정되었습니다. 다시 돌리려면 아래 확정 도서 영역을 이용해주세요.'
+                : '선정된 사람은 다음번에 새 책을 추천하고, 미선정자는 기존 책을 유지하거나 바꿀 수 있습니다.'}
             </p>
           </div>
 
-          {/* Greatly Enlarged Roulette Launch Button */}
-          <button
-            onClick={() => {
-              if (currentRound.candidates.length === 0) {
-                alert('룰렛을 돌리기 전에 먼저 후보 도서를 1권 이상 등록해주세요!');
-                handleOpenFormForEdit();
-                return;
-              }
-              onOpenRoulette();
-            }}
-            className="w-full md:w-auto min-h-[48px] py-3.5 sm:py-4 px-5 sm:px-8 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 active:from-orange-700 active:to-amber-700 text-white text-sm sm:text-base font-black rounded-2xl shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 sm:gap-3 cursor-pointer group active:scale-98 shrink-0"
-          >
-            <span className="text-xl sm:text-2xl group-hover:rotate-12 transition-transform">🥁</span>
-            <span>북치고 룰렛 돌려서 책 선정하기</span>
-            <span className="text-orange-200 group-hover:translate-x-1 transition-transform">→</span>
-          </button>
+          {/* Greatly Enlarged Roulette Launch Button (Disabled when already selected) */}
+          {currentRound.selectedBook ? (
+            <button
+              type="button"
+              disabled
+              aria-disabled="true"
+              className="w-full md:w-auto min-h-[48px] py-3.5 sm:py-4 px-5 sm:px-8 bg-stone-200 text-stone-500 border border-stone-300 text-sm sm:text-base font-black rounded-2xl flex items-center justify-center gap-2 cursor-not-allowed shrink-0 select-none"
+            >
+              <span>✅</span>
+              <span>도서 선정 완료</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (currentRound.candidates.length === 0) {
+                  alert('룰렛을 돌리기 전에 먼저 후보 도서를 1권 이상 등록해주세요!');
+                  handleOpenFormForEdit();
+                  return;
+                }
+                onOpenRoulette();
+              }}
+              className="w-full md:w-auto min-h-[48px] py-3.5 sm:py-4 px-5 sm:px-8 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 active:from-orange-700 active:to-amber-700 text-white text-sm sm:text-base font-black rounded-2xl shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 sm:gap-3 cursor-pointer group active:scale-98 shrink-0"
+            >
+              <span className="text-xl sm:text-2xl group-hover:rotate-12 transition-transform">🥁</span>
+              <span>북치고 룰렛 돌려서 책 선정하기</span>
+              <span className="text-orange-200 group-hover:translate-x-1 transition-transform">→</span>
+            </button>
+          )}
         </div>
       </div>
 

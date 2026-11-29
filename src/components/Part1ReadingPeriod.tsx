@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import confetti from 'canvas-confetti';
 import { CurrentRound, Member, MemberReadingProgress, ReadingState } from '../types';
 
@@ -34,6 +34,11 @@ export const Part1ReadingPeriod: React.FC<Part1ReadingPeriodProps> = ({
 
   const [inputPage, setInputPage] = useState<number>(myProgress.currentPage || 0);
   const [completionNotes, setCompletionNotes] = useState<string>(myProgress.completionNotes || '');
+
+  useEffect(() => {
+    setInputPage(myProgress.currentPage || 0);
+    setCompletionNotes(myProgress.completionNotes || '');
+  }, [currentRound.roundNumber, currentMember.id, myProgress.currentPage, myProgress.completionNotes]);
 
   // Calculate Dates & D-Day
   const startDate = currentRound.readingStartDate ? new Date(currentRound.readingStartDate) : new Date();

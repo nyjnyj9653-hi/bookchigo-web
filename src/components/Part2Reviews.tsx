@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BookReview, CurrentRound, Member } from '../types';
 
 interface Part2ReviewsProps {
@@ -44,29 +44,77 @@ export const Part2Reviews: React.FC<Part2ReviewsProps> = ({
 }) => {
   const selectedBook = currentRound.selectedBook;
   const myReview = currentRound.reviews.find((r) => r.memberId === currentMember.id);
+  const formSectionRef = useRef<HTMLDivElement | null>(null);
 
-  const [rating, setRating] = useState<number>(myReview?.rating || 4.5);
+  const [rating, setRating] = useState<number>(myReview?.rating ?? 4.5);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
   const [oneLiner, setOneLiner] = useState<string>(myReview?.oneLiner || '');
   const [favoriteQuote, setFavoriteQuote] = useState<string>(myReview?.favoriteQuote || '');
   const [isFormOpen, setIsFormOpen] = useState<boolean>(!myReview);
 
+  // Sync local form state whenever round, selected book, member, or remote review changes
+  useEffect(() => {
+    if (myReview) {
+      setRating(myReview.rating);
+      setOneLiner(myReview.oneLiner);
+      setFavoriteQuote(myReview.favoriteQuote || '');
+      setIsFormOpen(false);
+    } else {
+      setRating(4.5);
+      setOneLiner('');
+      setFavoriteQuote('');
+      setIsFormOpen(true);
+    }
+    setHoverRating(null);
+  }, [
+    currentRound.roundNumber,
+    currentRound.selectedBook?.id,
+    currentMember.id,
+    myReview?.id,
+    myReview?.rating,
+    myReview?.oneLiner,
+    myReview?.favoriteQuote,
+  ]);
+
+  const handleOpenEdit = () => {
+    if (myReview) {
+      setRating(myReview.rating);
+      setOneLiner(myReview.oneLiner);
+      setFavoriteQuote(myReview.favoriteQuote || '');
+    }
+    setHoverRating(null);
+    setIsFormOpen(true);
+    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const handleCancelEdit = () => {
+    if (myReview) {
+      setRating(myReview.rating);
+      setOneLiner(myReview.oneLiner);
+      setFavoriteQuote(myReview.favoriteQuote || '');
+      setIsFormOpen(false);
+    }
+    setHoverRating(null);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!oneLiner.trim()) return;
 
+    const trimmedQuote = favoriteQuote.trim();
     const review: BookReview = {
       id: myReview ? myReview.id : `rev_${Date.now()}`,
       memberId: currentMember.id,
       memberName: currentMember.name,
       rating,
       oneLiner: oneLiner.trim(),
-      favoriteQuote: favoriteQuote.trim() || undefined,
+      ...(trimmedQuote ? { favoriteQuote: trimmedQuote } : {}),
       createdAt: new Date().toISOString(),
     };
 
     onAddReview(review);
     setIsFormOpen(false);
+    setHoverRating(null);
   };
 
   // Calculate Average Rating
@@ -129,7 +177,7 @@ export const Part2Reviews: React.FC<Part2ReviewsProps> = ({
         </div>
 
         {/* My Review Action or Display */}
-        <div className="mt-5">
+        <div className="mt-5" ref={formSectionRef}>
           {!isFormOpen && myReview ? (
             <div className="p-4 bg-orange-50/50 border border-orange-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -154,7 +202,8 @@ export const Part2Reviews: React.FC<Part2ReviewsProps> = ({
                 )}
               </div>
               <button
-                onClick={() => setIsFormOpen(true)}
+                type="button"
+                onClick={handleOpenEdit}
                 className="px-3.5 py-1.5 text-xs font-bold text-orange-800 bg-white border border-orange-300 rounded-xl hover:bg-orange-50 transition-colors whitespace-nowrap cursor-pointer shrink-0"
               >
                 후기 수정
@@ -164,13 +213,13 @@ export const Part2Reviews: React.FC<Part2ReviewsProps> = ({
             <form onSubmit={handleSubmit} className="p-5 bg-orange-50/30 rounded-xl border border-orange-100 space-y-4">
               <div className="flex items-center justify-between pb-2 border-b border-orange-100">
                 <span className="text-xs font-bold text-stone-900">
-                  {currentMember.name} 님의 별점 및 한줄평 작성
+                  {currentMember.name} 님의 별점 및 한줄평 {myReview ? '수정' : '작성'}
                 </span>
                 {myReview && (
                   <button
                     type="button"
-                    onClick={() => setIsFormOpen(false)}
-                    className="text-xs text-stone-500 hover:text-stone-800"
+                    onClick={handleCancelEdit}
+                    className="text-xs text-stone-500 hover:text-stone-800 cursor-pointer"
                   >
                     접기
                   </button>
@@ -303,8 +352,8 @@ export const Part2Reviews: React.FC<Part2ReviewsProps> = ({
                 {myReview && (
                   <button
                     type="button"
-                    onClick={() => setIsFormOpen(false)}
-                    className="px-3.5 py-1.5 text-xs text-stone-600 hover:text-stone-900 rounded-lg"
+                    onClick={handleCancelEdit}
+                    className="px-3.5 py-1.5 text-xs text-stone-600 hover:text-stone-900 rounded-lg cursor-pointer"
                   >
                     취소
                   </button>
@@ -313,7 +362,7 @@ export const Part2Reviews: React.FC<Part2ReviewsProps> = ({
                   type="submit"
                   className="px-5 py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
                 >
-                  한줄평 등록하기
+                  {myReview ? '수정 내용 저장하기' : '한줄평 등록하기'}
                 </button>
               </div>
             </form>
@@ -367,12 +416,23 @@ export const Part2Reviews: React.FC<Part2ReviewsProps> = ({
                       </div>
                     </div>
 
-                    {/* Stars with half-star support */}
-                    <div className="flex items-center gap-1.5 bg-stone-50 px-2.5 py-1 rounded-lg border border-stone-100">
-                      {renderStarIcons(rev.rating, 'text-xs')}
-                      <span className="text-xs font-black text-stone-800 font-mono ml-0.5">
-                        {rev.rating.toFixed(1)}
-                      </span>
+                    <div className="flex items-center gap-2">
+                      {isMine && (
+                        <button
+                          type="button"
+                          onClick={handleOpenEdit}
+                          className="text-[11px] font-bold text-orange-600 hover:text-orange-700 underline cursor-pointer"
+                        >
+                          수정
+                        </button>
+                      )}
+                      {/* Stars with half-star support */}
+                      <div className="flex items-center gap-1.5 bg-stone-50 px-2.5 py-1 rounded-lg border border-stone-100">
+                        {renderStarIcons(rev.rating, 'text-xs')}
+                        <span className="text-xs font-black text-stone-800 font-mono ml-0.5">
+                          {rev.rating.toFixed(1)}
+                        </span>
+                      </div>
                     </div>
                   </div>
 

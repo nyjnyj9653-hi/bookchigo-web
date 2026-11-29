@@ -131,42 +131,45 @@ export default function App() {
   // Ensures that members added mid-round immediately have reading progress records
   useEffect(() => {
     if (members.length === 0) return;
-    const totalPages = currentRound.selectedBook?.pageCount || 280;
-    let hasDiff = false;
-    const mergedProgresses: Record<string, MemberReadingProgress> = { ...currentRound.progresses };
 
-    members.forEach((m) => {
-      if (!mergedProgresses[m.id]) {
-        mergedProgresses[m.id] = {
-          memberId: m.id,
-          memberName: m.name,
-          state: 'not_started',
-          currentPage: 0,
-          totalPage: totalPages,
-          percentage: 0,
-          updatedAt: currentRound.selectedAt || new Date().toISOString(),
-        };
-        hasDiff = true;
-      } else if (mergedProgresses[m.id].memberName !== m.name) {
-        mergedProgresses[m.id] = {
-          ...mergedProgresses[m.id],
-          memberName: m.name,
-        };
-        hasDiff = true;
-      }
-    });
+    setCurrentRound((prev) => {
+      const totalPages = prev.selectedBook?.pageCount || 280;
+      let hasDiff = false;
+      const mergedProgresses: Record<string, MemberReadingProgress> = { ...prev.progresses };
 
-    if (hasDiff) {
+      members.forEach((m) => {
+        if (!mergedProgresses[m.id]) {
+          mergedProgresses[m.id] = {
+            memberId: m.id,
+            memberName: m.name,
+            state: 'not_started',
+            currentPage: 0,
+            totalPage: totalPages,
+            percentage: 0,
+            updatedAt: prev.selectedAt || new Date().toISOString(),
+          };
+          hasDiff = true;
+        } else if (mergedProgresses[m.id].memberName !== m.name) {
+          mergedProgresses[m.id] = {
+            ...mergedProgresses[m.id],
+            memberName: m.name,
+          };
+          hasDiff = true;
+        }
+      });
+
+      if (!hasDiff) return prev;
+
       const repairedRound: CurrentRound = {
-        ...currentRound,
+        ...prev,
         progresses: mergedProgresses,
       };
-      setCurrentRound(repairedRound);
       saveCurrentRoundToFirestore(repairedRound).catch((err) =>
         console.error('Failed to auto-sync progresses with members:', err)
       );
-    }
-  }, [members, currentRound.selectedBook, currentRound.status]);
+      return repairedRound;
+    });
+  }, [members, currentRound.selectedBook?.id, currentRound.status]);
 
   const handleSelectMember = (id: string) => {
     setCurrentMemberIdState(id);
@@ -228,6 +231,8 @@ export default function App() {
       readingStartDate: dates.startDate,
       readingEndDate: dates.endDate,
       progresses: initialProgresses,
+      reviews: [],
+      comments: [],
       coffeePenaltyWinners: [],
       coffeePenaltyDetermined: false,
     };
@@ -447,31 +452,85 @@ export default function App() {
     );
   };
 
-  const handleUpdateMember = (updated: Member) => {
-    let updatedRound = currentRound;
-    if (currentRound.progresses[updated.id]) {
-      updatedRound = {
-        ...currentRound,
-        progresses: {
-          ...currentRound.progresses,
-          [updated.id]: {
-            ...currentRound.progresses[updated.id],
-            memberName: updated.name,
-          },
-        },
+  const handleUpdateMember = async (updated: Member) => {
+    const prevMember = members.find((m) => m.id === updated.id);
+    const oldName = prevMember?.name;
+
+    let roundChanged = false;
+    const nextProgresses = { ...currentRound.progresses };
+    if (nextProgresses[updated.id] && nextProgresses[updated.id].memberName !== updated.name) {
+      nextProgresses[updated.id] = {
+        ...nextProgresses[updated.id],
+        memberName: updated.name,
       };
+      roundChanged = true;
     }
 
-    executeWithSync(
+    const nextCandidates = currentRound.candidates.map((c) => {
+      if (c.memberId === updated.id && c.memberName !== updated.name) {
+        roundChanged = true;
+        return { ...c, memberName: updated.name };
+      }
+      return c;
+    });
+
+    let nextSelectedBook = currentRound.selectedBook;
+    if (nextSelectedBook && nextSelectedBook.memberId === updated.id && nextSelectedBook.memberName !== updated.name) {
+      nextSelectedBook = { ...nextSelectedBook, memberName: updated.name };
+      roundChanged = true;
+    }
+
+    let nextSelectedByMemberName = currentRound.selectedByMemberName;
+    if (currentRound.selectedByMemberId === updated.id && nextSelectedByMemberName !== updated.name) {
+      nextSelectedByMemberName = updated.name;
+      roundChanged = true;
+    }
+
+    const nextReviews = currentRound.reviews.map((r) => {
+      if (r.memberId === updated.id && r.memberName !== updated.name) {
+        roundChanged = true;
+        return { ...r, memberName: updated.name };
+      }
+      return r;
+    });
+
+    const nextComments = currentRound.comments.map((cm) => {
+      if (cm.memberId === updated.id && cm.memberName !== updated.name) {
+        roundChanged = true;
+        return { ...cm, memberName: updated.name };
+      }
+      return cm;
+    });
+
+    let nextCoffeeWinners = currentRound.coffeePenaltyWinners;
+    if (oldName && oldName !== updated.name && Array.isArray(nextCoffeeWinners) && nextCoffeeWinners.includes(oldName)) {
+      nextCoffeeWinners = nextCoffeeWinners.map((w) => (w === oldName ? updated.name : w));
+      roundChanged = true;
+    }
+
+    const updatedRound: CurrentRound = roundChanged
+      ? {
+          ...currentRound,
+          progresses: nextProgresses,
+          candidates: nextCandidates,
+          selectedBook: nextSelectedBook,
+          selectedByMemberName: nextSelectedByMemberName,
+          reviews: nextReviews,
+          comments: nextComments,
+          coffeePenaltyWinners: nextCoffeeWinners,
+        }
+      : currentRound;
+
+    await executeWithSync(
       () => {
-        setMembers(members.map((m) => (m.id === updated.id ? updated : m)));
-        if (updatedRound !== currentRound) {
+        setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        if (roundChanged) {
           setCurrentRound(updatedRound);
         }
       },
       async () => {
         await saveMemberToFirestore(updated);
-        if (updatedRound !== currentRound) {
+        if (roundChanged) {
           await saveCurrentRoundToFirestore(updatedRound);
         }
       }
@@ -590,12 +649,8 @@ export default function App() {
 
       {/* Main Viewport Container */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-8 space-y-5 sm:space-y-8 pb-24 md:pb-8">
-        {/* Hero Section: 북치고 장구치고 with Drum & Janggu Icons and Part 1/2 Nav */}
-        <HeroBanner
-          currentRound={currentRound}
-          onGoToPart1={() => setCurrentTab('selection')}
-          onGoToPart2={() => setCurrentTab('reviews')}
-        />
+        {/* Hero Section: 북치고 장구치고 with Selected Book Spotlight */}
+        <HeroBanner currentRound={currentRound} />
 
         {/* Tab Content: 책선정 / 독서현황 / 한줄평 / 모임후기 / 지난모임 */}
         {currentTab === 'selection' && (
@@ -610,6 +665,7 @@ export default function App() {
 
         {currentTab === 'reading' && (
           <Part1ReadingPeriod
+            key={`reading_${currentRound.roundNumber}_${currentRound.selectedBook?.id || 'none'}_${currentMember.id}`}
             currentRound={currentRound}
             currentMember={currentMember}
             members={members}
@@ -621,6 +677,7 @@ export default function App() {
 
         {currentTab === 'reviews' && (
           <Part2Reviews
+            key={`reviews_${currentRound.roundNumber}_${currentRound.selectedBook?.id || 'none'}_${currentMember.id}`}
             currentRound={currentRound}
             currentMember={currentMember}
             onAddReview={handleAddReview}

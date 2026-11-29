@@ -27,6 +27,15 @@ export const PastRoundsArchive: React.FC<PastRoundsArchiveProps> = ({
 
   // Manual round adjustment state
   const [targetRoundNumber, setTargetRoundNumber] = useState<number>(currentRoundNumber);
+  // Collapsible archive round cards (collapsed by default for compact mobile list)
+  const [expandedRounds, setExpandedRounds] = useState<Record<number, boolean>>({});
+
+  const toggleRoundExpand = (roundNumber: number) => {
+    setExpandedRounds((prev) => ({
+      ...prev,
+      [roundNumber]: !prev[roundNumber],
+    }));
+  };
 
   useEffect(() => {
     setTargetRoundNumber(currentRoundNumber);
@@ -279,117 +288,183 @@ export const PastRoundsArchive: React.FC<PastRoundsArchiveProps> = ({
           )}
         </div>
       ) : (
-        <div className="space-y-5">
-          {archive.map((item) => (
-            <div
-              key={item.roundNumber}
-              className="bg-white rounded-2xl border border-orange-200/90 p-5 sm:p-6 shadow-xs space-y-4 transition-all hover:border-orange-300"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-orange-100">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-2.5 py-0.5 bg-orange-500 text-white text-xs font-black rounded-lg">
-                    제 {item.roundNumber}회차
-                  </span>
-                  <h3 className="text-base sm:text-lg font-black text-stone-900">
-                    『{item.selectedBook.title}』
-                  </h3>
-                  <span className="text-xs text-stone-500">
-                    ({item.selectedBook.author})
-                  </span>
-                  {item.notes && (
-                    <span className="text-[10px] px-2 py-0.5 bg-orange-100 text-orange-800 rounded font-bold">
-                      관리자 등록
-                    </span>
-                  )}
-                </div>
+        <div className="space-y-3 sm:space-y-4">
+          {archive.map((item) => {
+            const isExpanded = !!expandedRounds[item.roundNumber];
+            const reviewCount = item.reviews?.length || 0;
 
-                <div className="flex items-center gap-3">
-                  <div className="text-xs text-stone-500 font-mono">
-                    독서 기간: <strong>{item.readingStartDate}</strong> ~ <strong>{item.readingEndDate}</strong>
+            return (
+              <div
+                key={item.roundNumber}
+                className="bg-white rounded-2xl border border-orange-200/90 shadow-xs transition-all hover:border-orange-300 overflow-hidden"
+              >
+                {/* Tappable Accordion Header */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleRoundExpand(item.roundNumber)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleRoundExpand(item.roundNumber);
+                    }
+                  }}
+                  className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-orange-50/30 active:bg-orange-50/60 transition-colors"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-0.5 bg-orange-500 text-white text-[11px] sm:text-xs font-black rounded-lg shrink-0">
+                        제 {item.roundNumber}회차
+                      </span>
+                      <h3 className="text-sm sm:text-lg font-black text-stone-900 truncate">
+                        『{item.selectedBook.title}』
+                      </h3>
+                      <span className="text-xs text-stone-500 shrink-0">
+                        ({item.selectedBook.author})
+                      </span>
+                      {item.notes && (
+                        <span className="text-[10px] px-1.5 py-0.5 bg-orange-100 text-orange-800 rounded font-bold shrink-0">
+                          관리자 등록
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap text-[11px] sm:text-xs text-stone-500">
+                      <span className="font-mono">
+                        {item.readingStartDate} ~ {item.readingEndDate}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-bold text-orange-600 font-mono">
+                        ★ {item.averageRating}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        한줄평 {reviewCount}개
+                      </span>
+                    </div>
                   </div>
 
-                  {isAdmin && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={() => openEditModal(item)}
-                        className="px-2 py-1 text-[11px] font-bold text-stone-600 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isAdmin && (
+                      <div
+                        className="flex items-center gap-1"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        수정
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          className="px-2 py-1 text-[11px] font-bold text-stone-600 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+                        >
+                          수정
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(item.roundNumber, item.selectedBook.title)}
+                          className="p-1 text-stone-300 hover:text-rose-600 transition-colors cursor-pointer"
+                          title="삭제"
+                        >
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                          </svg>
+                        </button>
+                      </div>
+                    )}
+
+                    <span
+                      className={`w-7 h-7 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center transition-transform duration-200 ${
+                        isExpanded ? 'rotate-180 bg-orange-100' : ''
+                      }`}
+                      aria-hidden="true"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Collapsible Expanded Details */}
+                {isExpanded && (
+                  <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-3 border-t border-orange-100 space-y-4 animate-in fade-in duration-150">
+                    {/* KPI Strip */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-orange-50/40 p-3.5 rounded-xl border border-orange-100 text-xs">
+                      <div>
+                        <span className="text-stone-400 block text-[10px]">책 추천자</span>
+                        <strong className="text-stone-900 text-sm font-bold">{item.selectedByMemberName}</strong>
+                      </div>
+                      <div>
+                        <span className="text-stone-400 block text-[10px]">평균 별점</span>
+                        <strong className="text-orange-600 text-sm font-mono font-bold">{item.averageRating} / 5.0</strong>
+                      </div>
+                      <div>
+                        <span className="text-stone-400 block text-[10px]">완독 달성</span>
+                        <strong className="text-emerald-700 text-sm font-mono font-bold">
+                          {item.completedMembersCount}명 / {item.totalMembersCount}명
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-stone-400 block text-[10px]">☕ 이번 회차 커피요정</span>
+                        <strong className="text-rose-700 text-sm font-bold">
+                          {item.coffeePenaltyWinners.length > 0 ? item.coffeePenaltyWinners.join(', ') : '전원완독'}
+                        </strong>
+                      </div>
+                    </div>
+
+                    {/* Notes if present */}
+                    {item.notes && (
+                      <div className="p-3 bg-amber-50/50 rounded-xl border border-amber-100 text-xs text-stone-700">
+                        <span className="font-bold text-amber-900 block mb-0.5">📌 모임 기록 메모:</span>
+                        {item.notes}
+                      </div>
+                    )}
+
+                    {/* Past Reviews Preview */}
+                    {item.reviews && item.reviews.length > 0 && (
+                      <div className="pt-1">
+                        <span className="text-xs font-bold text-stone-700 block mb-2">
+                          남겨진 한줄평 ({item.reviews.length})
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+                          {item.reviews.map((rev) => (
+                            <div
+                              key={rev.id}
+                              className="p-3 bg-stone-50/70 border border-stone-200 rounded-xl text-xs space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-stone-900">{rev.memberName}</span>
+                                <span className="text-amber-500 font-mono font-bold">
+                                  ★ {rev.rating}점
+                                </span>
+                              </div>
+                              <p className="text-stone-800 font-medium leading-snug">
+                                "{rev.oneLiner}"
+                              </p>
+                              {rev.favoriteQuote && (
+                                <p className="text-[11px] text-stone-500 italic">
+                                  구절: "{rev.favoriteQuote}"
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex justify-center pt-1">
                       <button
-                        onClick={() => handleDelete(item.roundNumber, item.selectedBook.title)}
-                        className="p-1 text-stone-300 hover:text-rose-600 transition-colors cursor-pointer"
-                        title="삭제"
+                        type="button"
+                        onClick={() => toggleRoundExpand(item.roundNumber)}
+                        className="text-[11px] font-bold text-stone-400 hover:text-orange-600 py-1 px-3 rounded-lg cursor-pointer"
                       >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                        </svg>
+                        접기 ▲
                       </button>
                     </div>
-                  )}
-                </div>
-              </div>
-
-              {/* KPI Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-orange-50/40 p-3.5 rounded-xl border border-orange-100 text-xs">
-                <div>
-                  <span className="text-stone-400 block text-[10px]">책 추천자</span>
-                  <strong className="text-stone-900 text-sm font-bold">{item.selectedByMemberName}</strong>
-                </div>
-                <div>
-                  <span className="text-stone-400 block text-[10px]">평균 별점</span>
-                  <strong className="text-orange-600 text-sm font-mono font-bold">{item.averageRating} / 5.0</strong>
-                </div>
-                <div>
-                  <span className="text-stone-400 block text-[10px]">완독 달성</span>
-                  <strong className="text-emerald-700 text-sm font-mono font-bold">
-                    {item.completedMembersCount}명 / {item.totalMembersCount}명
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-stone-400 block text-[10px]">☕ 이번 회차 커피요정</span>
-                  <strong className="text-rose-700 text-sm font-bold">
-                    {item.coffeePenaltyWinners.length > 0 ? item.coffeePenaltyWinners.join(', ') : '전원완독'}
-                  </strong>
-                </div>
-              </div>
-
-              {/* Notes if present */}
-              {item.notes && (
-                <div className="p-3 bg-amber-50/50 rounded-xl border border-amber-100 text-xs text-stone-700">
-                  <span className="font-bold text-amber-900 block mb-0.5">📌 모임 기록 메모:</span>
-                  {item.notes}
-                </div>
-              )}
-
-              {/* Past Reviews Preview */}
-              {item.reviews && item.reviews.length > 0 && (
-                <div className="pt-1">
-                  <span className="text-xs font-bold text-stone-700 block mb-2">
-                    남겨진 한줄평 ({item.reviews.length})
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {item.reviews.map((rev) => (
-                      <div
-                        key={rev.id}
-                        className="p-3 bg-stone-50/70 border border-stone-200 rounded-xl text-xs space-y-1"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-stone-900">{rev.memberName}</span>
-                          <span className="text-amber-500 font-mono">
-                            ★ {rev.rating}점
-                          </span>
-                        </div>
-                        <p className="text-stone-700 font-medium italic">
-                          "{rev.oneLiner}"
-                        </p>
-                      </div>
-                    ))}
                   </div>
-                </div>
-              )}
-            </div>
-          ))}
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
