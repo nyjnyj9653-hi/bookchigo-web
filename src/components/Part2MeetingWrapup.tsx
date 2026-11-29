@@ -6,6 +6,7 @@ interface Part2MeetingWrapupProps {
   currentMember: Member;
   allMembers: Member[];
   onAddComment: (comment: MeetingComment) => void;
+  onUpdateComment: (commentId: string, content: string) => void;
   onLikeComment: (commentId: string) => void;
   onSetCoffeeWinners: (winners: string[]) => void;
   onStartNextRound: () => void;
@@ -17,12 +18,15 @@ export const Part2MeetingWrapup: React.FC<Part2MeetingWrapupProps> = ({
   currentMember,
   allMembers,
   onAddComment,
+  onUpdateComment,
   onLikeComment,
   onSetCoffeeWinners,
   onStartNextRound,
   onGoToReading,
 }) => {
   const [commentInput, setCommentInput] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState('');
   const [isDrawingCoffee, setIsDrawingCoffee] = useState(false);
 
   // Identify who has NOT completed the book across ALL members (including those added mid-round)
@@ -266,37 +270,101 @@ export const Part2MeetingWrapup: React.FC<Part2MeetingWrapupProps> = ({
               아직 남겨진 댓글이 없습니다. 첫 댓글을 남겨보세요!
             </div>
           ) : (
-            currentRound.comments.map((cm) => (
-              <div
-                key={cm.id}
-                className="p-3.5 bg-orange-50/30 rounded-xl border border-orange-100 flex items-start justify-between gap-3"
-              >
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs font-bold text-stone-900">
-                      {cm.memberName}
-                    </span>
-                    <span className="text-[10px] text-stone-400">
-                      {cm.createdAt}
-                    </span>
-                  </div>
-                  <p className="text-xs text-stone-700 leading-relaxed">
-                    {cm.content}
-                  </p>
-                </div>
+            currentRound.comments.map((cm) => {
+              const canEdit = cm.memberId === currentMember.id || !!currentMember.isAdmin;
+              const isEditing = editingCommentId === cm.id;
 
-                <button
-                  onClick={() => onLikeComment(cm.id)}
-                  className="flex items-center gap-1 text-xs text-stone-500 hover:text-rose-600 transition-colors p-1 rounded cursor-pointer"
-                  title="공감"
+              return (
+                <div
+                  key={cm.id}
+                  className="p-3.5 bg-orange-50/30 rounded-xl border border-orange-100 flex items-start justify-between gap-3"
                 >
-                  <span>❤️</span>
-                  <span className="font-mono tabular-nums text-[11px] font-bold">
-                    {cm.likes}
-                  </span>
-                </button>
-              </div>
-            ))
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-xs font-bold text-stone-900">
+                        {cm.memberName}
+                      </span>
+                      <span className="text-[10px] text-stone-400">
+                        {cm.createdAt}
+                        {cm.updatedAt ? ' (수정됨)' : ''}
+                      </span>
+                    </div>
+
+                    {isEditing ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed = editingCommentText.trim();
+                          if (!trimmed) return;
+                          onUpdateComment(cm.id, trimmed);
+                          setEditingCommentId(null);
+                          setEditingCommentText('');
+                        }}
+                        className="mt-1.5 flex flex-col sm:flex-row gap-2"
+                      >
+                        <input
+                          type="text"
+                          required
+                          autoFocus
+                          value={editingCommentText}
+                          onChange={(e) => setEditingCommentText(e.target.value)}
+                          className="flex-1 min-h-[38px] px-3 py-1.5 text-xs sm:text-sm bg-white border border-orange-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500"
+                        />
+                        <div className="flex items-center gap-1.5 justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCommentId(null);
+                              setEditingCommentText('');
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold text-stone-600 hover:text-stone-900 bg-white border border-stone-200 rounded-lg cursor-pointer"
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="submit"
+                            className="px-3.5 py-1.5 text-xs font-bold text-white bg-orange-500 hover:bg-orange-600 rounded-lg cursor-pointer"
+                          >
+                            저장
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <p className="text-xs text-stone-700 leading-relaxed break-words">
+                        {cm.content}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {canEdit && !isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCommentId(cm.id);
+                          setEditingCommentText(cm.content);
+                        }}
+                        className="text-[11px] font-semibold text-stone-500 hover:text-orange-600 px-2 py-1 rounded-lg hover:bg-orange-50 transition-colors cursor-pointer"
+                        title="댓글 수정"
+                      >
+                        수정
+                      </button>
+                    )}
+
+                    <button
+                      onClick={() => onLikeComment(cm.id)}
+                      className="flex items-center gap-1 text-xs text-stone-500 hover:text-rose-600 transition-colors p-1 rounded cursor-pointer"
+                      title="공감"
+                    >
+                      <span>❤️</span>
+                      <span className="font-mono tabular-nums text-[11px] font-bold">
+                        {cm.likes}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

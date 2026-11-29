@@ -296,14 +296,51 @@ export async function upsertCandidateInFirestore(candidate: BookCandidate): Prom
       const snap = await tx.get(docRef);
       if (!snap.exists()) return;
       const data = normalizeCurrentRound(snap.data() as Record<string, unknown>);
-      const exists = data.candidates.some((c) => c.memberId === candidate.memberId);
-      const nextCandidates = exists
+      const existsById = data.candidates.some((c) => c.id === candidate.id);
+      const existsByMember = data.candidates.some((c) => c.memberId === candidate.memberId);
+      const nextCandidates = existsById
+        ? data.candidates.map((c) => (c.id === candidate.id ? candidate : c))
+        : existsByMember
         ? data.candidates.map((c) => (c.memberId === candidate.memberId ? candidate : c))
         : [...data.candidates, candidate];
-      tx.update(docRef, {
+
+      const updates: Record<string, unknown> = {
         candidates: stripUndefined(nextCandidates),
         updatedAt: new Date().toISOString(),
-      });
+      };
+
+      // If this candidate is currently selected as the round's winning book, sync selectedBook & progresses too
+      if (data.selectedBook && data.selectedBook.id === candidate.id) {
+        updates.selectedBook = stripUndefined(candidate);
+
+        const newTotalPages = candidate.pageCount || 280;
+        if ((data.selectedBook.pageCount || 280) !== newTotalPages && data.progresses) {
+          const nextProgresses: Record<string, MemberReadingProgress> = {};
+          for (const [mid, prog] of Object.entries(data.progresses)) {
+            if (prog.state === 'completed') {
+              nextProgresses[mid] = {
+                ...prog,
+                currentPage: newTotalPages,
+                totalPage: newTotalPages,
+                percentage: 100,
+              };
+            } else {
+              const curPage = Math.min(prog.currentPage || 0, newTotalPages);
+              const pct = newTotalPages > 0 ? Math.round((curPage / newTotalPages) * 100) : 0;
+              nextProgresses[mid] = {
+                ...prog,
+                currentPage: curPage,
+                totalPage: newTotalPages,
+                percentage: pct,
+                state: curPage >= newTotalPages ? 'completed' : curPage > 0 ? 'reading' : 'not_started',
+              };
+            }
+          }
+          updates.progresses = stripUndefined(nextProgresses);
+        }
+      }
+
+      tx.update(docRef, updates);
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -343,6 +380,31 @@ export async function addCommentInFirestore(comment: MeetingComment): Promise<vo
       const data = normalizeCurrentRound(snap.data() as Record<string, unknown>);
       tx.update(docRef, {
         comments: stripUndefined([comment, ...data.comments]),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCommentInFirestore(
+  commentId: string,
+  content: string,
+  editedTimeLabel: string
+): Promise<void> {
+  const path = 'rounds/current';
+  const docRef = doc(db, 'rounds', 'current');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) return;
+      const data = normalizeCurrentRound(snap.data() as Record<string, unknown>);
+      const nextComments = data.comments.map((cm) =>
+        cm.id === commentId ? { ...cm, content, updatedAt: editedTimeLabel } : cm
+      );
+      tx.update(docRef, {
+        comments: stripUndefined(nextComments),
         updatedAt: new Date().toISOString(),
       });
     });

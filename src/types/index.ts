@@ -50,6 +50,7 @@ export interface MeetingComment {
   memberName: string;
   content: string;
   createdAt: string;
+  updatedAt?: string;
   likes: number;
 }
 

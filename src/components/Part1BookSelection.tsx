@@ -19,6 +19,7 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
   onGoToReading,
 }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingCandidate, setEditingCandidate] = useState<BookCandidate | null>(null);
   const [isEditingDates, setIsEditingDates] = useState(false);
   const [editStart, setEditStart] = useState('');
   const [editEnd, setEditEnd] = useState('');
@@ -55,6 +56,7 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
 
   const handleOpenFormForEdit = (candidate?: BookCandidate) => {
     if (candidate) {
+      setEditingCandidate(candidate);
       setTitle(candidate.title);
       setAuthor(candidate.author);
       setPublisher(candidate.publisher || '');
@@ -63,6 +65,7 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
       setReason(candidate.reason);
       setCoverColor(candidate.coverColor);
     } else {
+      setEditingCandidate(null);
       setTitle('');
       setAuthor('');
       setPublisher('');
@@ -78,10 +81,11 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
     e.preventDefault();
     if (!title.trim() || !author.trim() || !reason.trim()) return;
 
+    const target = editingCandidate || myCandidate;
     const newCandidate: BookCandidate = {
-      id: myCandidate ? myCandidate.id : `c_${Date.now()}`,
-      memberId: currentMember.id,
-      memberName: currentMember.name,
+      id: target ? target.id : `c_${Date.now()}`,
+      memberId: target ? target.memberId : currentMember.id,
+      memberName: target ? target.memberName : currentMember.name,
       title: title.trim(),
       author: author.trim(),
       publisher: publisher.trim() || undefined,
@@ -89,10 +93,11 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
       pageCount: Number(pageCount) || 300,
       reason: reason.trim(),
       coverColor,
-      isKeptFromPrevious: false,
+      isKeptFromPrevious: target ? Boolean(target.isKeptFromPrevious) : false,
     };
 
     onUpdateCandidate(newCandidate);
+    setEditingCandidate(null);
     setIsFormOpen(false);
   };
 
@@ -163,7 +168,7 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
       {/* Currently Selected Book Spotlight (if selected) */}
       {currentRound.selectedBook && (
         <div className="bg-white border border-orange-200 rounded-2xl p-4 sm:p-6 shadow-xs">
-          <div className="flex items-center justify-between mb-3 sm:mb-4 pb-2.5 sm:pb-3 border-b border-orange-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3 sm:mb-4 pb-2.5 sm:pb-3 border-b border-orange-100">
             <div>
               <span className="text-[10px] sm:text-xs text-orange-600 font-bold tracking-wide">
                 이번 {currentRound.roundNumber}회차 확정 도서
@@ -172,12 +177,23 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
                 『{currentRound.selectedBook.title}』
               </h3>
             </div>
-            <button
-              onClick={onGoToReading}
-              className="text-xs font-bold text-orange-600 hover:text-orange-700 underline underline-offset-4 cursor-pointer"
-            >
-              독서현황 보러가기 →
-            </button>
+            <div className="flex items-center gap-3">
+              {(currentMember.isAdmin || currentRound.selectedBook.memberId === currentMember.id) && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenFormForEdit(currentRound.selectedBook)}
+                  className="text-[11px] sm:text-xs font-bold px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 transition-colors cursor-pointer"
+                >
+                  도서 정보 수정
+                </button>
+              )}
+              <button
+                onClick={onGoToReading}
+                className="text-xs font-bold text-orange-600 hover:text-orange-700 underline underline-offset-4 cursor-pointer"
+              >
+                독서현황 보러가기 →
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4 sm:gap-5 items-center">
@@ -469,7 +485,7 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-orange-100">
             <div className="flex items-center justify-between pb-3 border-b border-stone-100">
               <h3 className="text-base font-bold text-stone-900">
-                {myCandidate ? '추천 책 정보 수정' : '원하는 책 1권 추천하기'}
+                {editingCandidate ? '도서 정보 수정' : '원하는 책 1권 추천하기'}
               </h3>
               <button
                 onClick={() => setIsFormOpen(false)}
@@ -601,7 +617,7 @@ export const Part1BookSelection: React.FC<Part1BookSelectionProps> = ({
                   type="submit"
                   className="px-5 py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-xl shadow-xs"
                 >
-                  추천 등록 완료
+                  {editingCandidate ? '수정 내용 저장' : '추천 등록 완료'}
                 </button>
               </div>
             </form>

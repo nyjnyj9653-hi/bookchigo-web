@@ -30,6 +30,7 @@ import {
   upsertCandidateInFirestore,
   upsertReviewInFirestore,
   addCommentInFirestore,
+  updateCommentInFirestore,
   likeCommentInFirestore,
   removeMemberFromCurrentRoundInFirestore,
   saveMemberToFirestore,
@@ -276,17 +277,60 @@ export default function App() {
 
   // 2. Candidate Update / Nomination (Transactional)
   const handleUpdateCandidate = (candidate: BookCandidate) => {
-    const exists = currentRound.candidates.some((c) => c.memberId === candidate.memberId);
-    const updatedCandidates = exists
+    const existsById = currentRound.candidates.some((c) => c.id === candidate.id);
+    const existsByMember = currentRound.candidates.some((c) => c.memberId === candidate.memberId);
+    const updatedCandidates = existsById
+      ? currentRound.candidates.map((c) => (c.id === candidate.id ? candidate : c))
+      : existsByMember
       ? currentRound.candidates.map((c) => (c.memberId === candidate.memberId ? candidate : c))
       : [...currentRound.candidates, candidate];
 
     executeWithSync(
       () =>
-        setCurrentRound((prev) => ({
-          ...prev,
-          candidates: updatedCandidates,
-        })),
+        setCurrentRound((prev) => {
+          const isSelectedBook = prev.selectedBook?.id === candidate.id;
+          if (!isSelectedBook) {
+            return {
+              ...prev,
+              candidates: updatedCandidates,
+            };
+          }
+
+          const newTotalPages = candidate.pageCount || 280;
+          const pageCountChanged = (prev.selectedBook?.pageCount || 280) !== newTotalPages;
+          let updatedProgresses = prev.progresses;
+
+          if (pageCountChanged) {
+            updatedProgresses = {};
+            for (const [mid, prog] of Object.entries(prev.progresses)) {
+              if (prog.state === 'completed') {
+                updatedProgresses[mid] = {
+                  ...prog,
+                  currentPage: newTotalPages,
+                  totalPage: newTotalPages,
+                  percentage: 100,
+                };
+              } else {
+                const curPage = Math.min(prog.currentPage || 0, newTotalPages);
+                const pct = newTotalPages > 0 ? Math.round((curPage / newTotalPages) * 100) : 0;
+                updatedProgresses[mid] = {
+                  ...prog,
+                  currentPage: curPage,
+                  totalPage: newTotalPages,
+                  percentage: pct,
+                  state: curPage >= newTotalPages ? 'completed' : curPage > 0 ? 'reading' : 'not_started',
+                };
+              }
+            }
+          }
+
+          return {
+            ...prev,
+            candidates: updatedCandidates,
+            selectedBook: candidate,
+            progresses: updatedProgresses,
+          };
+        }),
       () => upsertCandidateInFirestore(candidate)
     );
   };
@@ -333,6 +377,23 @@ export default function App() {
           comments: [comment, ...prev.comments],
         })),
       () => addCommentInFirestore(comment)
+    );
+  };
+
+  const handleUpdateComment = (commentId: string, content: string) => {
+    const editedTimeLabel = new Date().toLocaleTimeString('ko-KR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    executeWithSync(
+      () =>
+        setCurrentRound((prev) => ({
+          ...prev,
+          comments: prev.comments.map((cm) =>
+            cm.id === commentId ? { ...cm, content, updatedAt: editedTimeLabel } : cm
+          ),
+        })),
+      () => updateCommentInFirestore(commentId, content, editedTimeLabel)
     );
   };
 
@@ -734,6 +795,7 @@ export default function App() {
                 currentMember={currentMember}
                 allMembers={members}
                 onAddComment={handleAddComment}
+                onUpdateComment={handleUpdateComment}
                 onLikeComment={handleLikeComment}
                 onSetCoffeeWinners={handleSetCoffeeWinners}
                 onStartNextRound={() => setIsNewRoundModalOpen(true)}
